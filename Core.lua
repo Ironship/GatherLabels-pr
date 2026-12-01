@@ -562,6 +562,7 @@ events:RegisterEvent("UNIT_SPELLCAST_SENT")
 if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player") then
   events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 end
+events:RegisterEvent("LOOT_READY")
 events:RegisterEvent("LOOT_OPENED")
 events:RegisterEvent("UNIT_SPELLCAST_FAILED")
 events:RegisterEvent("UI_ERROR_MESSAGE")
@@ -600,9 +601,9 @@ events:SetScript("OnEvent", function(_, event, ...)
     local continent, x, y = RecordNodeAtPlayer(name, category)
     lastGather = { name = name, time = GetTime() }
     if ns.OnGathered then ns.OnGathered(name, continent, x, y) end
-  elseif event == "LOOT_OPENED" then
+  elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
     -- For nodes we didn't know, use the icon of what they gave.
-    if lastGather and GetTime() - lastGather.time < 5 then
+    if lastGather and GetTime() - lastGather.time < 5 and (not GetNumLootItems or GetNumLootItems() > 0) then
       local name = lastGather.name
       lastGather = nil
       if ns.OnGatherLoot then ns.OnGatherLoot(name) end
