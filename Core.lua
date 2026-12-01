@@ -448,7 +448,10 @@ local pending, lastGather
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("UNIT_SPELLCAST_SENT")
-events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+-- Only your own casts matter here, so don't wake up for everyone else's.
+if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player") then
+  events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+end
 events:RegisterEvent("LOOT_OPENED")
 events:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" then
