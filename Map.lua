@@ -55,7 +55,8 @@ end
 
 local function ColorName(name)
   local _, have, color = ns.SkillInfo(name)
-  return have and ("|cff" .. color .. name .. "|r") or name
+  local shown = ns.LabelName(name)
+  return have and ("|cff" .. color .. shown .. "|r") or shown
 end
 
 local function MapFeatureEnabled()

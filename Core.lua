@@ -12,6 +12,7 @@ local ADDON_NAME, ns = ...
 local DEFAULTS = {
   enabled = true,     -- draw icons on the minimap
   labels = true,      -- names next to the icons
+  shortNames = false, -- short names on labels (PB = Peacebloom)
   learnHover = true,  -- learn spots from the minimap tooltip
   iconSize = 14,
   minimapAngle = 200,
@@ -654,7 +655,7 @@ function ns.Set(key, value)
   if (key == "autoShine" or key == "worldMark" or key == "shineRange" or key == "hideAbove" or key == "hideGrey") and ns.ShineChanged then ns.ShineChanged() end
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
   if key:find("^glow") and ns.GlowChanged then ns.GlowChanged(key) end
-  if (key:find("^map") or key == "hideAbove" or key == "hideGrey") and ns.RefreshMap then ns.RefreshMap() end
+  if (key:find("^map") or key == "shortNames" or key == "hideAbove" or key == "hideGrey") and ns.RefreshMap then ns.RefreshMap() end
 end
 
 function ns.SetNameShown(name, on)

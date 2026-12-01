@@ -277,3 +277,86 @@ for category, list in pairs({ herb = MODERN_HERBS, ore = MODERN_ORES }) do
     ns.MODERN[#ns.MODERN + 1] = entry[1]
   end
 end
+
+---------------------------------------------------------------------------
+-- Short names for the minimap and world map labels (Settings: "Short
+-- names"). The usual shorthand for the common nodes; anything else gets
+-- its initials (Tiger Lily = TL) or the start of a long single word.
+---------------------------------------------------------------------------
+ns.SHORT = {
+  -- Classic herbs
+  ["Peacebloom"] = "PB", ["Silverleaf"] = "SL", ["Earthroot"] = "ER", ["Mageroyal"] = "MR",
+  ["Briarthorn"] = "BT", ["Stranglekelp"] = "SK", ["Bruiseweed"] = "BW", ["Wild Steelbloom"] = "WS",
+  ["Grave Moss"] = "GM", ["Kingsblood"] = "KB", ["Liferoot"] = "LR", ["Fadeleaf"] = "FL",
+  ["Goldthorn"] = "GT", ["Khadgar's Whisker"] = "KW", ["Wintersbite"] = "WB", ["Firebloom"] = "FB",
+  ["Purple Lotus"] = "PL", ["Arthas' Tears"] = "AT", ["Sungrass"] = "SG", ["Blindweed"] = "Blind",
+  ["Ghost Mushroom"] = "Ghost", ["Gromsblood"] = "Grom", ["Golden Sansam"] = "GS", ["Dreamfoil"] = "DF",
+  ["Mountain Silversage"] = "MS", ["Plaguebloom"] = "Plague", ["Icecap"] = "IC", ["Black Lotus"] = "BL",
+  -- Burning Crusade herbs
+  ["Felweed"] = "FW", ["Dreaming Glory"] = "DG", ["Ragveil"] = "RV", ["Flame Cap"] = "FC",
+  ["Terocone"] = "TC", ["Ancient Lichen"] = "AL", ["Netherbloom"] = "NB", ["Nightmare Vine"] = "NV",
+  ["Mana Thistle"] = "MT", ["Fel Lotus"] = "Fel Lotus",
+  -- Wrath herbs
+  ["Goldclover"] = "GC", ["Adder's Tongue"] = "AdT", ["Tiger Lily"] = "TL", ["Lichbloom"] = "LB",
+  ["Icethorn"] = "IT", ["Talandra's Rose"] = "TR", ["Frost Lotus"] = "Frost Lotus",
+  -- WoW Forever herbs
+  ["Stunted Silverleaf"] = "SL", ["Wilted Peacebloom"] = "PB", ["Nightmare Moss"] = "NM",
+  ["Dreamroot"] = "DR", ["Moonroot"] = "Moon", ["Star Lotus"] = "Star Lotus", ["Hyjal Silphium"] = "HS",
+  ["Tomb Weed"] = "TW", ["Demonsage"] = "DS",
+  -- Ore
+  ["Copper Vein"] = "Cu", ["Tin Vein"] = "Tin", ["Silver Vein"] = "Ag", ["Iron Deposit"] = "Fe",
+  ["Gold Vein"] = "Au", ["Mithril Deposit"] = "Mith", ["Truesilver Deposit"] = "TS",
+  ["Small Thorium Vein"] = "Th", ["Rich Thorium Vein"] = "Rich Th", ["Dark Iron Deposit"] = "DI",
+  ["Incendicite Mineral Vein"] = "Incen", ["Lesser Bloodstone Deposit"] = "Blood",
+  ["Indurium Mineral Vein"] = "Indur", ["Hakkari Thorium Vein"] = "Th",
+  ["Ooze Covered Silver Vein"] = "Ag", ["Ooze Covered Gold Vein"] = "Au",
+  ["Ooze Covered Mithril Deposit"] = "Mith", ["Ooze Covered Truesilver Deposit"] = "TS",
+  ["Ooze Covered Thorium Vein"] = "Th", ["Ooze Covered Rich Thorium Vein"] = "Rich Th",
+  ["Small Obsidian Chunk"] = "Obs", ["Large Obsidian Chunk"] = "Big Obs",
+  ["Fel Iron Deposit"] = "FI", ["Adamantite Deposit"] = "Adam", ["Rich Adamantite Deposit"] = "Rich Adam",
+  ["Khorium Vein"] = "Khor", ["Nethercite Deposit"] = "Neth",
+  ["Cobalt Deposit"] = "Co", ["Rich Cobalt Deposit"] = "Rich Co", ["Saronite Deposit"] = "Sar",
+  ["Rich Saronite Deposit"] = "Rich Sar", ["Pure Saronite Deposit"] = "Pure Sar", ["Titanium Vein"] = "Ti",
+  ["Weak Copper Vein"] = "Cu", ["Poor Copper Vein"] = "Cu", ["Cold Iron Deposit"] = "Cold Fe",
+  ["Fool's Gold Vein"] = "Fool Au", ["Heavy Thorium Vein"] = "Heavy Th",
+  ["Chunk of Amber"] = "Amber", ["Large Chunk of Amber"] = "Big Amber",
+  ["Greater Moonstone Formation"] = "Moonstone", ["Starsilver Vein"] = "Starsilver",
+}
+
+local SKIP_WORD = { Vein = true, Deposit = true, Mineral = true, School = true, Pool = true,
+  Swarm = true, of = true, the = true, Chunk = true, Formation = true }
+local autoShort = {}
+
+function ns.ShortName(name)
+  if type(name) ~= "string" then return name end
+  local own = ns.SHORT[name] or autoShort[name]
+  if own then return own end
+  local words = {}
+  for w in name:gmatch("[^%s]+") do
+    if not SKIP_WORD[w] then words[#words + 1] = w end
+  end
+  local short
+  local cat = ns.Category and ns.Category(name)
+  if (cat == "fish" or cat == "treasure") and #words > 0 then
+    -- Pools and chests keep their words, just without "School", "Pool"...
+    short = table.concat(words, " ")
+  elseif #words == 0 then
+    short = name
+  elseif #words == 1 then
+    local w = words[1]
+    short = (#w <= 6) and w or w:sub(1, 4)
+  else
+    local t = {}
+    for i, w in ipairs(words) do t[i] = w:match("%a") or "" end
+    short = table.concat(t):upper()
+    if short == "" then short = name end
+  end
+  autoShort[name] = short
+  return short
+end
+
+-- The name a label shows: short when the setting is on.
+function ns.LabelName(name)
+  if ns.db and ns.db.shortNames then return ns.ShortName(name) end
+  return name
+end

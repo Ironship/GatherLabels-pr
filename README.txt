@@ -296,6 +296,9 @@ a short explanation.
   - Show herb and ore icons on the minimap: the main on/off switch.
   - Show names next to the icons: on by default. Turn it off for a cleaner
     minimap with just the icons.
+  - Short names: off by default. Labels show short names like PB
+    (Peacebloom), SL (Silverleaf), Cu (Copper Vein) or Mith (Mithril
+    Deposit), on the minimap and the world map. Hover for the full name.
   - Learn a spot when I hover its dot on the minimap: on by default.
   - Show minimap button.
   - Icon size: 10 to 24.

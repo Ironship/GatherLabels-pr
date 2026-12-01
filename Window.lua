@@ -133,6 +133,9 @@ local function BuildSettingsPage(page)
     function(on) ns.Set("enabled", on) end, "Puts each node's own icon on the minimap instead of the yellow dot.")
   page.labelsCheck = S.Check(page, "Show names next to the icons", nil,
     function(on) ns.Set("labels", on) end)
+  page.shortCheck = S.Check(page, "Short names (PB = Peacebloom)", nil,
+    function(on) ns.Set("shortNames", on) end,
+    "Labels show short names like PB (Peacebloom), SL (Silverleaf), Cu (Copper Vein) or Mith (Mithril Deposit). Hovering an icon still shows the full name.")
   page.hoverCheck = S.Check(page, "Learn a spot when I hover its dot", nil,
     function(on) ns.Set("learnHover", on) end, "Hovering a yellow dot on the minimap saves that spot for good.")
   -- WoW Forever only (Scan.lua).
@@ -160,7 +163,7 @@ local function BuildSettingsPage(page)
   page.savedCheck:SetShown(scanner)
   page.hideAboveCheck:SetShown(ns.SkillApplies())
   page.hideGreyCheck:SetShown(ns.SkillApplies())
-  local y = S.Stack({ page.enabledCheck, page.labelsCheck, page.hoverCheck, page.scanCheck,
+  local y = S.Stack({ page.enabledCheck, page.labelsCheck, page.shortCheck, page.hoverCheck, page.scanCheck,
     page.disableScanCheck, page.savedCheck, page.ringModeCheck, page.hideAboveCheck, page.hideGreyCheck, page.minimapCheck }, 0, -20)
 
   y = y - 6
@@ -693,6 +696,8 @@ function ns.OnSettingsChanged()
   local db, page = ns.db, frame.page
   page.enabledCheck:SetChecked(db.enabled)
   page.labelsCheck:SetChecked(db.labels)
+  page.shortCheck:SetChecked(db.shortNames)
+  page.shortCheck:SetAlpha(db.labels and 1 or 0.45)
   page.hoverCheck:SetChecked(db.learnHover)
   page.minimapCheck:SetChecked(not db.minimapHidden)
   page.detail:SetShown(ns.ScannerAvailable())
