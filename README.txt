@@ -125,8 +125,9 @@ reach, flashes the moment you can gather it, and turns grey when you
 can't (your skill is too low, or the game refuses it for now). Its name
 shows under it in the game's skill colour.
 
-Everything is on the Glow tab: on/off, five styles (Halo, Beacon,
-Sparkle, Ground ring, Embers), size, height, brightness, how far away it
+Everything is on the Glow tab: on/off, seven styles (Halo, Beacon,
+Sparkle, Ground ring, Embers, Power aura, and Icon, which shows a plain
+plant, pickaxe, hook or chest icon instead of a light), size, height, brightness, how far away it
 starts, moving or still, the flash, the name, hiding the game's small
 icon, hide in combat, hide in dungeons, only herbs and ore you can
 gather, and which kinds glow. Nodes unticked in the Herbs and Ore lists
@@ -136,6 +137,14 @@ While the glow is on, Gather Labels switches on the game's own settings
 for clicking objects near you (soft targeting for objects and their name
 plates). They're put back when the glow is off and when you log out.
 If Lueur is installed and on, Gather Labels leaves the glow to it.
+
+WORLD MAP
+
+The Map tab (/glabels map) can show your saved spots and your farming
+route on the world map, with labels, rings, numbered stops and a route
+preview for any zone. It's all off until you turn it on. Pins follow
+the same Herbs and Ore / Fishing and Treasure ticks and skill filters as
+the minimap. Click a pin for the arrow; right-click goes up a map level.
 
 
 SKILL LEVELS

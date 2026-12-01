@@ -564,7 +564,9 @@ if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "play
 end
 events:RegisterEvent("LOOT_READY")
 events:RegisterEvent("LOOT_OPENED")
-events:RegisterEvent("UNIT_SPELLCAST_FAILED")
+if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_FAILED", "player") then
+  events:RegisterEvent("UNIT_SPELLCAST_FAILED")
+end
 events:RegisterEvent("UI_ERROR_MESSAGE")
 events:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" then

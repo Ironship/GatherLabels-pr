@@ -312,7 +312,10 @@ events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("LOOT_READY")
 events:RegisterEvent("LOOT_OPENED")
 events:RegisterEvent("LOOT_CLOSED")
-events:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+-- Only your own fishing casts matter here.
+if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_CHANNEL_START", "player") then
+  events:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+end
 events:SetScript("OnEvent", function(_, event, arg1)
   if event == "PLAYER_LOGIN" then
     ns.db.session = ns.db.session or NewSession()
