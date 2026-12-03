@@ -7,7 +7,24 @@ local _, ns = ...
 --     out of the farming route.
 
 local SKILL_LINE = { herb = 182, ore = 186 }           -- Herbalism, Mining
+local SKILL_SPELL = { herb = 2366, ore = 2575 }
 local SKILL_NAME = { herb = "Herbalism", ore = "Mining" }
+
+local function LocalizedSkillName(category)
+  if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
+    local ok, info = pcall(C_SkillInfo.GetSkillLineInfoByID, SKILL_LINE[category])
+    if ok and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+      return info.name
+    end
+  end
+  local id = SKILL_SPELL[category]
+  if id then
+    local n = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id))
+      or (GetSpellInfo and select(1, GetSpellInfo(id)))
+    if type(n) == "string" and n ~= "" then return n end
+  end
+  return SKILL_NAME[category]
+end
 
 local cache, cacheTime = {}, 0
 
@@ -52,9 +69,12 @@ local function ReadSkill(category)
     if ok then return rank end
   end
   if GetNumSkillLines and GetSkillLineInfo then
+    local targetName = LocalizedSkillName(category)
     for i = 1, GetNumSkillLines() do
       local name, isHeader, _, rank, temp, modifier = GetSkillLineInfo(i)
-      if not isHeader and name == SKILL_NAME[category] then return rank + (temp or 0) + (modifier or 0) end
+      if not isHeader and (name == SKILL_NAME[category] or name == targetName) then
+        return rank + (temp or 0) + (modifier or 0)
+      end
     end
     return 0
   end
@@ -132,7 +152,7 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
       local first = GameTooltipTextLeft1:GetText()
       if issecretvalue and issecretvalue(first) then return end
       if type(first) ~= "string" then return end
-      local name = ns.Clean(first)
+      local name = ns.Canon(ns.Clean(first))
       local text = ns.SkillText(name)
       if not text then return end
       local need = tostring(ns.NODES[name].skill)

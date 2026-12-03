@@ -20,5 +20,6 @@ Map.lua
 Mark.lua
 Glow.lua
 Tracker.lua
+Sync.lua
 Window.lua
 Minimap.lua
