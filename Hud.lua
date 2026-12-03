@@ -24,7 +24,17 @@ local dirty = true
 local driverRunning = false
 local wait = 0
 local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange
-local savedMinimap, minimapDummy, pendingRestore = nil, nil, false
+local savedMinimap, minimapDummy, iconBox, pendingRestore = nil, nil, nil, false
+
+local BLIZZ_MINIMAP_IGNORE = {
+  MinimapBackdrop = true, MinimapBorder = true, MinimapBorderTop = true,
+  MinimapNorthTag = true, MinimapZoomIn = true, MinimapZoomOut = true,
+  MiniMapWorldMapButton = true, MiniMapTracking = true, MiniMapTrackingButton = true,
+  GameTimeFrame = true, TimeManagerClockButton = true, MinimapZoneTextButton = true,
+  MinimapToggleButton = true, MinimapCompassTexture = true,
+}
+
+local BOX_COLS, BOX_CELL, BOX_GAP, BOX_PAD = 4, 32, 4, 8
 
 function ns.HudMinimapMounted()
   return savedMinimap ~= nil
@@ -51,72 +61,186 @@ local function IsSafeFrame(f)
   return true
 end
 
-local function ParkChildOnDummy(f, dummy, movedList, reparent)
-  if not f or f == Minimap or f == hud or f == dummy or f == MinimapCluster or f._glMinimapChild then return end
-  if not IsSafeFrame(f) or not f.GetNumPoints or not f.GetPoint then return end
+local function FrameName(f)
+  if f and f.GetName then
+    local ok, name = pcall(f.GetName, f)
+    if ok and type(name) == "string" then return name end
+  end
+  return ""
+end
+
+local function IsAddonMinimapButton(f)
+  if not f or f == Minimap or f == hud or f == minimapDummy or f == iconBox
+      or f == MinimapCluster or f == MinimapBackdrop or f._glMinimapChild then
+    return false
+  end
+  if not IsSafeFrame(f) then return false end
+  local okShown, shown = pcall(f.IsShown, f)
+  if not okShown or not shown then return false end
+  local name = FrameName(f)
+  if name ~= "" and BLIZZ_MINIMAP_IGNORE[name] then return false end
+  local okType, objType = pcall(f.GetObjectType, f)
+  local isBtn = okType and objType == "Button"
+  if not isBtn then
+    local okMouse, mouse = pcall(f.IsMouseEnabled, f)
+    if not (okMouse and mouse) then return false end
+  end
+  if f.GetSize then
+    local okSz, w, h = pcall(f.GetSize, f)
+    if okSz and type(w) == "number" and type(h) == "number" then
+      if w < 14 or h < 14 or w > 52 or h > 52 then return false end
+    end
+  end
+  return true
+end
+
+local function CapturePoints(f)
+  if not (f.GetNumPoints and f.GetPoint) then return nil, false end
   local okN, n = pcall(f.GetNumPoints, f)
   n = (okN and type(n) == "number") and n or 0
-  local usesMinimap = false
-  local origPts = {}
+  local pts, usesMinimap = {}, false
   for p = 1, n do
     local okP, a, b, c, d, e = pcall(f.GetPoint, f, p)
     if okP then
-      origPts[p] = { a, b, c, d, e }
+      pts[p] = { a, b, c, d, e }
       if b == Minimap then usesMinimap = true end
     end
   end
-  if not reparent and not usesMinimap then return end
-  local origParent = reparent and (f.GetParent and f:GetParent()) or nil
-  local ok = pcall(function()
-    if reparent and f.SetParent then f:SetParent(dummy) end
-    if usesMinimap and #origPts == n then
-      f:ClearAllPoints()
-      for p = 1, n do
-        local pt = origPts[p]
-        f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
-      end
-    end
-  end)
-  if ok then
-    movedList[#movedList + 1] = {
-      frame = f,
-      parent = origParent,
-      points = (usesMinimap and #origPts == n) and origPts or nil,
-    }
-  end
+  if #pts ~= n then return nil, false end
+  return pts, usesMinimap
 end
 
-local function ReanchorMinimapDependents(dummy, movedList)
+local function EnsureIconBox(parent)
+  if iconBox then return iconBox end
+  local ok, box = pcall(CreateFrame, "Frame", "GatherLabelsMinimapBox", parent or UIParent, "BackdropTemplate")
+  if not ok or not box then box = CreateFrame("Frame", "GatherLabelsMinimapBox", parent or UIParent) end
+  box:SetFrameStrata("MEDIUM")
+  box:EnableMouse(true)
+  if ns.Skin and ns.Skin.Plate then
+    ns.Skin.Plate(box)
+  else
+    local bg = box:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.06, 0.045, 0.03, 0.9)
+  end
+  box:Hide()
+  iconBox = box
+  return box
+end
+
+local function ParkMinimapButtons(dummy, movedList, hiddenList)
   local seen = {}
-  -- Reparent direct children of Minimap (addon buttons, LibDBIcon, MinimapBackdrop, coords)
-  -- onto the corner dummy so they remain visible and clickable in the minimap's original spot.
+  local buttons = {}
+  local others = {}
+
+  local function Inspect(f, isDirectChild)
+    if not f or seen[f] or f == Minimap or f == hud or f == dummy or f == iconBox
+        or f == MinimapCluster or f == MinimapBackdrop or f._glMinimapChild then
+      return
+    end
+    seen[f] = true
+    if not IsSafeFrame(f) then return end
+    local pts, usesMinimap = CapturePoints(f)
+    if not isDirectChild and not usesMinimap then return end
+    if IsAddonMinimapButton(f) then
+      buttons[#buttons + 1] = { frame = f, points = pts, direct = isDirectChild, name = FrameName(f) }
+    else
+      others[#others + 1] = { frame = f, points = pts, direct = isDirectChild, usesMinimap = usesMinimap }
+    end
+  end
+
   if Minimap and Minimap.GetChildren then
     local okKids, kids = pcall(function() return { Minimap:GetChildren() } end)
     if okKids and kids then
-      for i = 1, #kids do
-        local f = kids[i]
-        if f and not seen[f] then
-          seen[f] = true
-          ParkChildOnDummy(f, dummy, movedList, true)
-        end
-      end
+      for i = 1, #kids do Inspect(kids[i], true) end
     end
   end
-  -- Re-anchor sibling/UIParent frames anchored to Minimap onto the corner dummy too.
   local containers = { MinimapCluster, MinimapBackdrop, UIParent }
   for cIdx = 1, #containers do
     local container = containers[cIdx]
     if container and container.GetChildren then
       local okKids, kids = pcall(function() return { container:GetChildren() } end)
       if okKids and kids then
-        for i = 1, #kids do
-          local f = kids[i]
-          if f and not seen[f] and f ~= MinimapBackdrop then
-            seen[f] = true
-            ParkChildOnDummy(f, dummy, movedList, false)
-          end
+        for i = 1, #kids do Inspect(kids[i], false) end
+      end
+    end
+  end
+
+  -- Hide the empty circular Blizzard minimap border ring while HUD is active.
+  if MinimapBackdrop and IsSafeFrame(MinimapBackdrop) then
+    local okS, shown = pcall(MinimapBackdrop.IsShown, MinimapBackdrop)
+    if okS and shown and pcall(MinimapBackdrop.Hide, MinimapBackdrop) then
+      hiddenList[#hiddenList + 1] = MinimapBackdrop
+    end
+  end
+
+  -- Lay out all addon minimap buttons cleanly inside a dark-wood grid box in the corner.
+  if #buttons > 0 then
+    table.sort(buttons, function(a, b)
+      if a.name == "GatherLabelsMinimapButton" then return true end
+      if b.name == "GatherLabelsMinimapButton" then return false end
+      return a.name < b.name
+    end)
+    local box = EnsureIconBox(UIParent)
+    local cols = math.min(#buttons, BOX_COLS)
+    local rows = math.ceil(#buttons / BOX_COLS)
+    box:SetSize(
+      BOX_PAD * 2 + cols * BOX_CELL + math.max(0, cols - 1) * BOX_GAP,
+      BOX_PAD * 2 + rows * BOX_CELL + math.max(0, rows - 1) * BOX_GAP
+    )
+    box:ClearAllPoints()
+    box:SetPoint("TOPRIGHT", dummy, "TOPRIGHT", 6, 4)
+    box:Show()
+    local btnLevel = (box.GetFrameLevel and box:GetFrameLevel() or 10) + 5
+    for idx = 1, #buttons do
+      local b = buttons[idx]
+      local f = b.frame
+      local origParent = f.GetParent and f:GetParent() or nil
+      local origLevel = f.GetFrameLevel and f:GetFrameLevel() or nil
+      local col = (idx - 1) % BOX_COLS
+      local row = math.floor((idx - 1) / BOX_COLS)
+      local ok = pcall(function()
+        if f.SetParent then f:SetParent(box) end
+        if f.SetFrameLevel then f:SetFrameLevel(btnLevel) end
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", box, "TOPLEFT",
+          BOX_PAD + col * (BOX_CELL + BOX_GAP),
+          -(BOX_PAD + row * (BOX_CELL + BOX_GAP)))
+      end)
+      if ok then
+        movedList[#movedList + 1] = {
+          frame = f,
+          parent = origParent,
+          level = origLevel,
+          points = b.points,
+        }
+      end
+    end
+  elseif iconBox then
+    iconBox:Hide()
+  end
+
+  -- Park any remaining non-button frames anchored to Minimap (e.g. coordinate readouts) on dummy.
+  for i = 1, #others do
+    local o = others[i]
+    local f = o.frame
+    local origParent = o.direct and (f.GetParent and f:GetParent()) or nil
+    local ok = pcall(function()
+      if o.direct and f.SetParent then f:SetParent(dummy) end
+      if o.usesMinimap and o.points then
+        f:ClearAllPoints()
+        for p = 1, #o.points do
+          local pt = o.points[p]
+          f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
         end
       end
+    end)
+    if ok then
+      movedList[#movedList + 1] = {
+        frame = f,
+        parent = origParent,
+        points = o.usesMinimap and o.points or nil,
+      }
     end
   end
 end
@@ -159,8 +283,8 @@ local function MountMinimap(diameter)
     end
     minimapDummy:Show()
 
-    local moved = {}
-    ReanchorMinimapDependents(minimapDummy, moved)
+    local moved, hidden = {}, {}
+    ParkMinimapButtons(minimapDummy, moved, hidden)
 
     savedMinimap = {
       points = pts,
@@ -172,6 +296,7 @@ local function MountMinimap(diameter)
       wheel = Minimap.IsMouseWheelEnabled and Minimap:IsMouseWheelEnabled(),
       rotate = GetCVar and GetCVar("rotateMinimap"),
       moved = moved,
+      hidden = hidden,
     }
     -- SetAlpha(0) hides the minimap terrain tiles while Blizzard's C++ tracking blips
     -- (Find Herbs, Find Minerals, Find Treasure, player arrow) stay fully visible.
@@ -234,6 +359,7 @@ local function RestoreMinimap()
       local m = s.moved[i]
       pcall(function()
         if m.parent and m.frame.SetParent then m.frame:SetParent(m.parent) end
+        if m.level and m.frame.SetFrameLevel then m.frame:SetFrameLevel(m.level) end
         if m.points then
           m.frame:ClearAllPoints()
           for p = 1, #m.points do
@@ -243,6 +369,12 @@ local function RestoreMinimap()
       end)
     end
   end
+  if s.hidden then
+    for i = 1, #s.hidden do
+      pcall(s.hidden[i].Show, s.hidden[i])
+    end
+  end
+  if iconBox then iconBox:Hide() end
   if minimapDummy then minimapDummy:Hide() end
   if playerArrow then playerArrow:Show() end
   if ns.RefreshPins then ns.RefreshPins() end
