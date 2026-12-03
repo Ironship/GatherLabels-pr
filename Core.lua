@@ -25,6 +25,8 @@ local DEFAULTS = {
   hideAbove = false,  -- hide nodes your gathering skill is too low for
   hideGrey = false,   -- hide nodes that no longer give skill-ups (grey)
   tracker = true,     -- show the gathering session panel
+  trackerCompact = false,
+  trackerAutoPause = true,
   worldMark = true,   -- sparkle in the world on the node the arrow points to
   autoShine = false,  -- sparkle the nearest node in range by itself
   shineRange = 50,    -- yards: the sparkle shows only on nodes closer than this (1.8.0)
@@ -650,7 +652,7 @@ function ns.Set(key, value)
   if key == "learnHover" or key == "disableScan" then SyncWatcher() end
   if ns.OnSettingsChanged then ns.OnSettingsChanged() end
   if ns.RefreshPins then ns.RefreshPins() end
-  if key == "tracker" and ns.TrackerSettingsChanged then ns.TrackerSettingsChanged() end
+  if (key == "tracker" or key == "trackerCompact" or key == "trackerAutoPause") and ns.TrackerSettingsChanged then ns.TrackerSettingsChanged() end
   if key == "worldMark" and ns.WorldMarkChanged then ns.WorldMarkChanged() end
   if (key == "autoShine" or key == "worldMark" or key == "shineRange" or key == "hideAbove" or key == "hideGrey") and ns.ShineChanged then ns.ShineChanged() end
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
@@ -702,6 +704,10 @@ SlashCmdList.GATHERLABELS = function(msg)
     ns.GlowPreview()
   elseif msg == "session" then
     ns.Set("tracker", not ns.db.tracker)
+  elseif msg == "compact" then
+    ns.Set("trackerCompact", not ns.db.trackerCompact)
+  elseif msg == "pause" then
+    if ns.ToggleSessionPause then ns.ToggleSessionPause() end
   elseif msg == "reset" then
     ns.ResetSession()
   elseif msg == "scantest" then
