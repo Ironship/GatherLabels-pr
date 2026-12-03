@@ -5,12 +5,7 @@ local _, ns = ...
 
 local RING_TEX = "Interface\\AddOns\\GatherLabels\\Media\\Ring"
 local COVER_DIST_SQ = 225 -- 15 yards
-local RING_COLORS = {
-  herb = { 0.35, 0.95, 0.35 },
-  ore = { 1.0, 0.78, 0.25 },
-  fish = { 0.35, 0.85, 1.0 },
-  treasure = { 1.0, 0.85, 0.35 },
-}
+local RING_COLORS = ns.RING_COLORS
 
 local pins, used = {}, 0
 
@@ -437,10 +432,12 @@ end)
 
 function ns.RefreshPins()
   wait, dirty = 0, true
+  if ns.RefreshHud then ns.RefreshHud() end
 end
 ns.OnSpotsChanged = function()
   ns.RefreshPins()
   if ns.RefreshMap then ns.RefreshMap() end
+  if ns.RefreshHud then ns.RefreshHud() end
   if ns.ShineChanged then ns.ShineChanged() end
   if ns.OnSettingsChanged then ns.OnSettingsChanged() end
 end

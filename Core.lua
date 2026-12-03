@@ -57,6 +57,15 @@ local DEFAULTS = {
   mapAlpha = 90,
   mapRouteWidth = 2,
   mapRouteAlpha = 75,
+  -- Transparent center-screen Farm HUD (Hud.lua) - off by default
+  hudEnabled = false,
+  hudSize = 260,    -- diameter in px (160..420)
+  hudRange = 160,   -- radius in yards (80..300)
+  hudAlpha = 75,    -- opacity percent (20..100)
+  hudLabels = true, -- node names under HUD pins
+  hudRoute = true,  -- draw active farming route on HUD
+  hudCompass = true,-- cardinal markers and range rings
+  hudCombat = true, -- auto-hide HUD in combat
 }
 
 local PREFIX = ns.Skin.Prefix("Gather Labels", "Interface\\Icons\\INV_Misc_Flower_02")
@@ -85,9 +94,19 @@ local function InitDB()
   Clamp("glowHeight", -80, 60)
   Clamp("glowBright", 20, 100)
   Clamp("glowRange", 5, 15)
+  Clamp("hudSize", 160, 420)
+  Clamp("hudRange", 80, 300)
+  Clamp("hudAlpha", 20, 100)
   if type(db.shineRange) ~= "number" then db.shineRange = DEFAULTS.shineRange end
   db.shineRange = math.max(20, math.min(150, math.floor(db.shineRange + 0.5)))
   ns.db = db
+end
+
+-- Shared polar coordinate projection (world delta -> screen x, y rotated by facing).
+function ns.ProjectWorldDelta(north, east, facing, pixelsPerYard)
+  local cos, sin = math.cos(facing), math.sin(facing)
+  return (east * cos + north * sin) * pixelsPerYard,
+         (north * cos - east * sin) * pixelsPerYard
 end
 
 ---------------------------------------------------------------------------
@@ -656,6 +675,7 @@ function ns.Set(key, value)
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
   if key:find("^glow") and ns.GlowChanged then ns.GlowChanged(key) end
   if (key:find("^map") or key == "shortNames" or key == "hideAbove" or key == "hideGrey") and ns.RefreshMap then ns.RefreshMap() end
+  if (key:find("^hud") or key == "enabled" or key == "ringMode" or key == "shortNames" or key == "hideAbove" or key == "hideGrey") and ns.RefreshHud then ns.RefreshHud() end
 end
 
 function ns.SetNameShown(name, on)
@@ -691,6 +711,8 @@ SlashCmdList.GATHERLABELS = function(msg)
     if ns.ShowZoneTab then ns.ShowZoneTab() end
   elseif msg == "map" then
     if ns.ShowMapTab then ns.ShowMapTab() end
+  elseif msg == "hud" then
+    if ns.ToggleHud then ns.ToggleHud() end
   elseif msg == "shine" then
     ns.ToggleShine()
   elseif msg == "glow" then
@@ -714,6 +736,7 @@ SlashCmdList.GATHERLABELS = function(msg)
       .. "/glabels minimap shows or hides the minimap button. "
       .. "/glabels zone shows herbs, ore and fish in this zone. "
       .. "/glabels route starts a farming route in this zone, /glabels stop ends it. "
+      .. "/glabels hud toggles the transparent center-screen Farm HUD. "
       .. "/glabels session shows or hides the session tracker, /glabels reset starts a new session. "
       .. "/glabels shine turns the sparkle on the nearest node on or off. "
       .. "/glabels glow turns the close-up glow on or off, /glabels glow test shows it, /glabels glow debug says what it sees.")

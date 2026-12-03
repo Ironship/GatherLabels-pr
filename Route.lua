@@ -216,6 +216,7 @@ function ns.StartRoute()
   ns.Print(string.format("Farming route: %d stops, about %d yards a lap. Follow the arrow; right-click it to stop.",
     #stops, RouteLength(stops)))
   if ns.RefreshMap then ns.RefreshMap() end
+  if ns.RefreshHud then ns.RefreshHud() end
   if ns.OnSettingsChanged then ns.OnSettingsChanged() end
 end
 
@@ -223,6 +224,7 @@ function ns.StopRoute()
   route = nil
   ns.ClearTarget()
   if ns.RefreshMap then ns.RefreshMap() end
+  if ns.RefreshHud then ns.RefreshHud() end
   if ns.OnSettingsChanged then ns.OnSettingsChanged() end
 end
 
@@ -231,6 +233,7 @@ local function NextStop()
   route.missing = 0
   PointArrowAtStop()
   if ns.RefreshMap then ns.RefreshMap() end
+  if ns.RefreshHud then ns.RefreshHud() end
 end
 
 -- Forever: a near stop with no dot on the minimap has been picked already.
@@ -299,6 +302,7 @@ local function Clip(x1, y1, x2, y2, r, square)
   if t0 >= t1 then return end
   return x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1
 end
+ns.ClipSegment = Clip
 
 -- What the route was last drawn for: nothing changed, nothing to redraw.
 local drawn = {}

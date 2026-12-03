@@ -119,11 +119,12 @@ end
 
 local TABS = {
   { label = "Settings" },
-  { label = "Herbs and Ore", "herb", "ore" },
-  { label = "Fishing and Treasure", "fish", "treasure" },
+  { label = "Herbs & Ore", "herb", "ore" },
+  { label = "Fish & Treasure", "fish", "treasure" },
   { label = "This Zone", zone = true },
   { label = "Glow", glow = true },
   { label = "Map", map = true },
+  { label = "HUD", hud = true },
 }
 
 local function BuildSettingsPage(page)
@@ -631,10 +632,57 @@ local function BuildZonePage(page)
   end
 end
 
+-- Transparent center-screen Farm HUD settings (Hud.lua).
+local function BuildHudPage(page)
+  local W = 280
+  S.Header(page, "Farm HUD", 0, 0, W)
+  page.hudCheck = S.Check(page, "Enable transparent Farm HUD", nil,
+    function(on) ns.Set("hudEnabled", on) end,
+    "Shows a click-through brass & gold compass radar in the middle of your screen, rotating with your facing.")
+  page.hudLabelsCheck = S.Check(page, "Show node names on HUD", nil,
+    function(on) ns.Set("hudLabels", on) end)
+  page.hudRouteCheck = S.Check(page, "Show farming route on HUD", nil,
+    function(on) ns.Set("hudRoute", on) end)
+  page.hudCompassCheck = S.Check(page, "Show compass & range rings", nil,
+    function(on) ns.Set("hudCompass", on) end)
+  page.hudCombatCheck = S.Check(page, "Hide HUD in combat", nil,
+    function(on) ns.Set("hudCombat", on) end)
+  S.Stack({ page.hudCheck, page.hudLabelsCheck, page.hudRouteCheck, page.hudCompassCheck, page.hudCombatCheck }, 0, -20)
+
+  page.hudNote = S.Help(page, "", W)
+  page.hudNote:SetPoint("TOPLEFT", 0, -172)
+
+  S.Divider(page, W + 18, 0, 490)
+
+  local x, RW = W + 36, 250
+  S.Header(page, "HUD appearance", x, 0, RW)
+  page.sizeSlider = S.Slider(page, "HUD diameter", RW - 12, 160, 420, 10,
+    function(v) return v .. " px" end,
+    function(v) if ns.db.hudSize ~= v then ns.Set("hudSize", v) end end)
+  page.sizeSlider:SetPoint("TOPLEFT", x + 6, -46)
+
+  page.rangeSlider = S.Slider(page, "HUD range", RW - 12, 80, 300, 10,
+    function(v) return v .. " yd" end,
+    function(v) if ns.db.hudRange ~= v then ns.Set("hudRange", v) end end)
+  page.rangeSlider:SetPoint("TOPLEFT", x + 6, -104)
+
+  page.alphaSlider = S.Slider(page, "HUD opacity", RW - 12, 20, 100, 5,
+    function(v) return v .. "%" end,
+    function(v) if ns.db.hudAlpha ~= v then ns.Set("hudAlpha", v) end end)
+  page.alphaSlider:SetPoint("TOPLEFT", x + 6, -162)
+
+  local toggleHud = S.Button(page, "Toggle Farm HUD", 150, "Farm HUD",
+    "Turns the center-screen Farm HUD on or off. Also /glabels hud, Key Bindings, or Ctrl-click the minimap button.")
+  toggleHud:SetPoint("TOPLEFT", x, -210)
+  toggleHud:SetScript("OnClick", function()
+    if ns.ToggleHud then ns.ToggleHud() end
+  end)
+end
+
 local function SelectTab(i)
   frame.tab = i
   for p, page in ipairs(frame.pages) do page:SetShown(p == i) end
-  if i == 1 or TABS[i].glow or TABS[i].map then
+  if i == 1 or TABS[i].glow or TABS[i].map or TABS[i].hud then
     frame.topHelp:SetText("Every change is saved the moment you click it.")
   elseif TABS[i].zone then
     frame.topHelp:SetText("Herbs, ore and fish recorded for the zone (reference only).")
@@ -666,13 +714,15 @@ local function Build()
     elseif def.zone then BuildZonePage(page)
     elseif def.glow then BuildGlowPage(page)
     elseif def.map then BuildMapPage(page)
+    elseif def.hud then BuildHudPage(page)
     else BuildListPage(page, def) end
   end
   frame.page = frame.pages[1]
   for i, def in ipairs(TABS) do
     if def.glow then frame.glowPage = frame.pages[i]
     elseif def.zone then frame.zonePage = frame.pages[i]; frame.zoneTabIndex = i
-    elseif def.map then frame.mapPage = frame.pages[i]; frame.mapTabIndex = i end
+    elseif def.map then frame.mapPage = frame.pages[i]; frame.mapTabIndex = i
+    elseif def.hud then frame.hudPage = frame.pages[i]; frame.hudTabIndex = i end
   end
 
   local forget = S.Button(frame, "Forget all spots", 130, "Forget all spots",
@@ -795,6 +845,32 @@ function ns.OnSettingsChanged()
     if ns.MapZoneStats then tracked, routeStops = ns.MapZoneStats() end
     m.stats:SetText(string.format("Tracked spots in this zone: |cffffffff%d|r\nActive route: |cffffffff%s|r",
       tracked, routeStops > 0 and (routeStops .. " stops") or "off"))
+  end
+  local h = frame.hudPage
+  if h then
+    h.hudCheck:SetChecked(db.hudEnabled and true or false)
+    h.hudLabelsCheck:SetChecked(db.hudLabels ~= false)
+    h.hudRouteCheck:SetChecked(db.hudRoute ~= false)
+    h.hudCompassCheck:SetChecked(db.hudCompass ~= false)
+    h.hudCombatCheck:SetChecked(db.hudCombat ~= false)
+    local hudAlpha = db.hudEnabled and 1 or 0.45
+    h.hudLabelsCheck:SetAlpha(hudAlpha)
+    h.hudRouteCheck:SetAlpha(hudAlpha)
+    h.hudCompassCheck:SetAlpha(hudAlpha)
+    h.hudCombatCheck:SetAlpha(hudAlpha)
+    h.sizeSlider:Sync(db.hudSize or 260)
+    h.rangeSlider:Sync(db.hudRange or 160)
+    h.alphaSlider:Sync(db.hudAlpha or 75)
+    h.sizeSlider:SetAlpha(hudAlpha)
+    h.rangeSlider:SetAlpha(hudAlpha)
+    h.alphaSlider:SetAlpha(hudAlpha)
+    if h.hudNote then
+      if ns.ScannerAvailable and ns.ScannerAvailable() and (db.disableScan or not db.scan) then
+        h.hudNote:SetText("|cffffc040Tip:|r Enable 'Read the dots by themselves' in Settings to see live yellow tracking dots on the HUD alongside your saved spots.")
+      else
+        h.hudNote:SetText("Farm HUD is click-through and never alters Blizzard's Minimap, keeping Gamepad Mode and combat completely taint-free.")
+      end
+    end
   end
 end
 

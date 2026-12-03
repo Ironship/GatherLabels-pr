@@ -2,4 +2,7 @@
   <Binding name="GATHERLABELS_SHINE" header="GATHERLABELS" category="ADDONS">
     GatherLabels_ToggleShine()
   </Binding>
+  <Binding name="GATHERLABELS_HUD" category="ADDONS">
+    GatherLabels_ToggleHud()
+  </Binding>
 </Bindings>
