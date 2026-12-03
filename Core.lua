@@ -27,6 +27,7 @@ local DEFAULTS = {
   tracker = true,     -- show the gathering session panel
   trackerCompact = false,
   trackerAutoPause = true,
+  chatLootValue = false, -- print gathered loot value & session total in chat
   worldMark = true,   -- sparkle in the world on the node the arrow points to
   autoShine = false,  -- sparkle the nearest node in range by itself
   shineRange = 50,    -- yards: the sparkle shows only on nodes closer than this (1.8.0)

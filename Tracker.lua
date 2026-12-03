@@ -554,6 +554,7 @@ end
 local function CountLootInner()
   local count = (GetNumLootItems and GetNumLootItems()) or 0
   local zoneValue = 0
+  local chatParts = (ns.db and ns.db.chatLootValue) and {} or nil
   for slot = 1, count do
     local link = GetLootSlotLink(slot)
     local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
@@ -570,11 +571,28 @@ local function CountLootInner()
       item.quality = tonumber(quality) or item.quality
       local p = ItemPrice(id)
       zoneValue = zoneValue + p * qty
+      if chatParts then
+        chatParts[#chatParts + 1] = qty > 1 and (link .. "x" .. qty) or link
+      end
     end
   end
   if zoneValue > 0 then
     local z = EnsureZone(CurrentZoneName())
     z.value = (z.value or 0) + zoneValue
+  end
+  if chatParts and #chatParts > 0 and ns.Print then
+    local sessionVal = 0
+    for id, item in pairs(session.loot) do
+      sessionVal = sessionVal + ItemPrice(id) * (item.count or 0)
+    end
+    local itemsText = table.concat(chatParts, ", ")
+    if zoneValue > 0 then
+      ns.Print(string.format("Loot: %s \226\128\148 %s  |cffaaaaaa(Session: %s)|r",
+        itemsText, FormatMoney(zoneValue, true), FormatMoney(sessionVal, true)))
+    elseif sessionVal > 0 then
+      ns.Print(string.format("Loot: %s  |cffaaaaaa(Session: %s)|r",
+        itemsText, FormatMoney(sessionVal, true)))
+    end
   end
 end
 
