@@ -30,8 +30,10 @@ local BLIZZ_MINIMAP_IGNORE = {
   MinimapBackdrop = true, MinimapBorder = true, MinimapBorderTop = true,
   MinimapNorthTag = true, MinimapZoomIn = true, MinimapZoomOut = true,
   MiniMapWorldMapButton = true, MiniMapTracking = true, MiniMapTrackingButton = true,
+  MiniMapMailFrame = true, MiniMapLFGFrame = true, MiniMapBattlefieldFrame = true,
   GameTimeFrame = true, TimeManagerClockButton = true, MinimapZoneTextButton = true,
-  MinimapToggleButton = true, MinimapCompassTexture = true,
+  MinimapToggleButton = true, MinimapCompassTexture = true, MinimapPing = true,
+  FeedbackUIButton = true, HelpOpenWebTicketButton = true, QueueStatusMinimapButton = true,
 }
 
 local BOX_COLS, BOX_CELL, BOX_GAP, BOX_PAD = 4, 32, 4, 8
@@ -69,6 +71,43 @@ local function FrameName(f)
   return ""
 end
 
+local function HasVisibleArt(f)
+  if f.GetRegions then
+    local okR, regions = pcall(function() return { f:GetRegions() } end)
+    if okR and regions then
+      for i = 1, #regions do
+        local r = regions[i]
+        if r and r.IsShown and r:IsShown() then
+          local okA, a = pcall(r.GetAlpha, r)
+          if not okA or (type(a) == "number" and a > 0.05) then
+            if r.GetTexture then
+              local okT, tex = pcall(r.GetTexture, r)
+              if okT and tex ~= nil and tex ~= "" then return true end
+            elseif r.GetText then
+              local okT, txt = pcall(r.GetText, r)
+              if okT and type(txt) == "string" and txt ~= "" then return true end
+            else
+              return true
+            end
+          end
+        end
+      end
+    end
+  end
+  if f.GetChildren then
+    local okC, kids = pcall(function() return { f:GetChildren() } end)
+    if okC and kids then
+      for i = 1, #kids do
+        local c = kids[i]
+        if IsSafeFrame(c) and c.IsShown and c:IsShown() and HasVisibleArt(c) then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
 local function IsAddonMinimapButton(f)
   if not f or f == Minimap or f == hud or f == minimapDummy or f == iconBox
       or f == MinimapCluster or f == MinimapBackdrop or f._glMinimapChild then
@@ -77,6 +116,10 @@ local function IsAddonMinimapButton(f)
   if not IsSafeFrame(f) then return false end
   local okShown, shown = pcall(f.IsShown, f)
   if not okShown or not shown then return false end
+  if f.GetAlpha then
+    local okA, a = pcall(f.GetAlpha, f)
+    if okA and type(a) == "number" and a <= 0.05 then return false end
+  end
   local name = FrameName(f)
   if name ~= "" and BLIZZ_MINIMAP_IGNORE[name] then return false end
   local okType, objType = pcall(f.GetObjectType, f)
@@ -88,10 +131,10 @@ local function IsAddonMinimapButton(f)
   if f.GetSize then
     local okSz, w, h = pcall(f.GetSize, f)
     if okSz and type(w) == "number" and type(h) == "number" then
-      if w < 14 or h < 14 or w > 52 or h > 52 then return false end
+      if w < 14 or h < 14 or w > 68 or h > 68 then return false end
     end
   end
-  return true
+  return HasVisibleArt(f)
 end
 
 local function CapturePoints(f)
@@ -149,13 +192,19 @@ local function ParkMinimapButtons(dummy, movedList, hiddenList)
     end
   end
 
-  if Minimap and Minimap.GetChildren then
-    local okKids, kids = pcall(function() return { Minimap:GetChildren() } end)
-    if okKids and kids then
-      for i = 1, #kids do Inspect(kids[i], true) end
+  -- Collect direct children of Minimap and MinimapBackdrop (addon buttons, LibDBIcon, shields).
+  local directParents = { Minimap, MinimapBackdrop }
+  for pIdx = 1, #directParents do
+    local pFrame = directParents[pIdx]
+    if pFrame and pFrame.GetChildren then
+      local okKids, kids = pcall(function() return { pFrame:GetChildren() } end)
+      if okKids and kids then
+        for i = 1, #kids do Inspect(kids[i], true) end
+      end
     end
   end
-  local containers = { MinimapCluster, MinimapBackdrop, UIParent }
+  -- Also catch addon buttons parented to MinimapCluster / UIParent and anchored to Minimap.
+  local containers = { MinimapCluster, UIParent }
   for cIdx = 1, #containers do
     local container = containers[cIdx]
     if container and container.GetChildren then
@@ -197,21 +246,33 @@ local function ParkMinimapButtons(dummy, movedList, hiddenList)
       local f = b.frame
       local origParent = f.GetParent and f:GetParent() or nil
       local origLevel = f.GetFrameLevel and f:GetFrameLevel() or nil
+      local origScale = f.GetScale and f:GetScale() or nil
+      local fitScale = origScale
+      if f.GetSize then
+        local okSz, bw, bh = pcall(f.GetSize, f)
+        if okSz and type(bw) == "number" and type(bh) == "number" then
+          local big = math.max(bw, bh)
+          if big > 34 then fitScale = BOX_CELL / big end
+        end
+      end
       local col = (idx - 1) % BOX_COLS
       local row = math.floor((idx - 1) / BOX_COLS)
+      local cx = BOX_PAD + col * (BOX_CELL + BOX_GAP) + BOX_CELL * 0.5
+      local cy = -(BOX_PAD + row * (BOX_CELL + BOX_GAP) + BOX_CELL * 0.5)
+      local sMul = fitScale or 1
       local ok = pcall(function()
         if f.SetParent then f:SetParent(box) end
         if f.SetFrameLevel then f:SetFrameLevel(btnLevel) end
+        if fitScale and fitScale ~= origScale and f.SetScale then f:SetScale(fitScale) end
         f:ClearAllPoints()
-        f:SetPoint("TOPLEFT", box, "TOPLEFT",
-          BOX_PAD + col * (BOX_CELL + BOX_GAP),
-          -(BOX_PAD + row * (BOX_CELL + BOX_GAP)))
+        f:SetPoint("CENTER", box, "TOPLEFT", cx / sMul, cy / sMul)
       end)
       if ok then
         movedList[#movedList + 1] = {
           frame = f,
           parent = origParent,
           level = origLevel,
+          scale = (fitScale ~= origScale) and origScale or nil,
           points = b.points,
         }
       end
@@ -359,6 +420,7 @@ local function RestoreMinimap()
       local m = s.moved[i]
       pcall(function()
         if m.parent and m.frame.SetParent then m.frame:SetParent(m.parent) end
+        if m.scale and m.frame.SetScale then m.frame:SetScale(m.scale) end
         if m.level and m.frame.SetFrameLevel then m.frame:SetFrameLevel(m.level) end
         if m.points then
           m.frame:ClearAllPoints()
