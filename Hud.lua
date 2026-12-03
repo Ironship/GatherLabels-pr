@@ -7,7 +7,6 @@ local _, ns = ...
 
 local RING_TEX = "Interface\\AddOns\\GatherLabels\\Media\\Ring"
 local GLOW_TEX = "Interface\\AddOns\\GatherLabels\\Media\\Glow"
-local EMPTY_MASK = "Interface\\AddOns\\GatherLabels\\Media\\EmptyMask"
 local COVER_DIST_SQ = 225 -- 15 yards
 local CARDINALS = {
   { label = "N", angle = 0, gold = true },
@@ -25,7 +24,7 @@ local dirty = true
 local driverRunning = false
 local wait = 0
 local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange
-local savedMinimap, pendingRestore = nil, false
+local savedMinimap, minimapDummy, pendingRestore = nil, nil, false
 
 function ns.HudMinimapMounted()
   return savedMinimap ~= nil
@@ -39,6 +38,46 @@ local function CanTouchMinimap()
   return true
 end
 
+local function ReanchorMinimapDependents(dummy, movedList)
+  local containers = { MinimapCluster, MinimapBackdrop, UIParent }
+  local seen = {}
+  for cIdx = 1, #containers do
+    local container = containers[cIdx]
+    if container and container.GetChildren then
+      local kids = { container:GetChildren() }
+      for i = 1, #kids do
+        local f = kids[i]
+        if f and not seen[f] and f ~= Minimap and f ~= hud and f ~= dummy
+            and f ~= MinimapCluster and f ~= MinimapBackdrop
+            and not (f.IsProtected and f:IsProtected())
+            and f.GetNumPoints and f.GetPoint then
+          seen[f] = true
+          local n = f:GetNumPoints() or 0
+          local usesMinimap = false
+          local origPts = {}
+          for p = 1, n do
+            local pt = { f:GetPoint(p) }
+            origPts[p] = pt
+            if pt[2] == Minimap then usesMinimap = true end
+          end
+          if usesMinimap then
+            local ok = pcall(function()
+              f:ClearAllPoints()
+              for p = 1, n do
+                local pt = origPts[p]
+                f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
+              end
+            end)
+            if ok then
+              movedList[#movedList + 1] = { frame = f, points = origPts }
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
 local function MountMinimap(diameter)
   if not CanTouchMinimap() or not hud then return false end
   if not savedMinimap then
@@ -48,7 +87,29 @@ local function MountMinimap(diameter)
         pts[i] = { Minimap:GetPoint(i) }
       end
     end
-    local w, h = Minimap.GetSize and Minimap:GetSize() or 140, 140
+    local w, h = 140, 140
+    if Minimap.GetSize then
+      local mw, mh = Minimap:GetSize()
+      if type(mw) == "number" and mw > 0 then w = mw end
+      if type(mh) == "number" and mh > 0 then h = mh end
+    end
+    local origScale = (Minimap.GetScale and Minimap:GetScale()) or 1
+
+    -- Place an invisible placeholder at the minimap's original corner spot so addon
+    -- buttons anchored to Minimap (e.g. Atlas, Goldwright, LibDBIcon) stay parked there.
+    if not minimapDummy then
+      minimapDummy = CreateFrame("Frame", "GatherLabelsMinimapDummy", Minimap:GetParent() or UIParent)
+      minimapDummy:EnableMouse(false)
+    end
+    minimapDummy:SetParent(Minimap:GetParent() or UIParent)
+    minimapDummy:SetSize(w, h)
+    minimapDummy:SetScale(origScale)
+    minimapDummy:ClearAllPoints()
+    for i = 1, #pts do
+      pcall(minimapDummy.SetPoint, minimapDummy, unpack(pts[i]))
+    end
+    minimapDummy:Show()
+
     local hidden = {}
     if Minimap.GetChildren then
       local kids = { Minimap:GetChildren() }
@@ -59,35 +120,46 @@ local function MountMinimap(diameter)
         end
       end
     end
+    local moved = {}
+    ReanchorMinimapDependents(minimapDummy, moved)
+
     savedMinimap = {
       points = pts,
-      width = (type(w) == "number" and w > 0) and w or 140,
-      height = (type(h) == "number" and h > 0) and h or 140,
-      scale = (Minimap.GetScale and Minimap:GetScale()) or 1,
+      width = w,
+      height = h,
+      scale = origScale,
       alpha = (Minimap.GetAlpha and Minimap:GetAlpha()) or 1,
       mouse = Minimap.IsMouseEnabled and Minimap:IsMouseEnabled(),
       wheel = Minimap.IsMouseWheelEnabled and Minimap:IsMouseWheelEnabled(),
       rotate = GetCVar and GetCVar("rotateMinimap"),
       hidden = hidden,
+      moved = moved,
     }
-    if Minimap.SetMaskTexture then pcall(Minimap.SetMaskTexture, Minimap, EMPTY_MASK) end
-    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 1) end
+    -- SetAlpha(0) hides the minimap terrain tiles while Blizzard's C++ tracking blips
+    -- (Find Herbs, Find Minerals, Find Treasure, player arrow) stay fully visible.
+    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 0) end
     if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, false) end
     if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, false) end
-    if savedMinimap.rotate ~= "1" and SetCVar then pcall(SetCVar, "rotateMinimap", "1") end
+    if savedMinimap.rotate ~= "1" and SetCVar then
+      pcall(SetCVar, "rotateMinimap", "1")
+      if Minimap_UpdateRotationSetting then pcall(Minimap_UpdateRotationSetting) end
+    end
     if ns.RefreshPins then ns.RefreshPins() end
   end
-  local parent = Minimap.GetParent and Minimap:GetParent()
-  local parentScale = (parent and parent.GetEffectiveScale and parent:GetEffectiveScale()) or 1
-  local hudScale = (hud.GetEffectiveScale and hud:GetEffectiveScale()) or 1
-  local targetScale = (diameter * hudScale) / (savedMinimap.width * parentScale)
-  if targetScale > 0 and savedMinimap.appliedScale ~= targetScale then
-    savedMinimap.appliedScale = targetScale
-    if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, targetScale) end
+  if Minimap.GetAlpha and Minimap:GetAlpha() ~= 0 and Minimap.SetAlpha then
+    pcall(Minimap.SetAlpha, Minimap, 0)
+  end
+  if savedMinimap.appliedSize ~= diameter then
+    savedMinimap.appliedSize = diameter
+    if Minimap.Hide then pcall(Minimap.Hide, Minimap) end
+    if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, 1) end
+    if Minimap.SetSize then pcall(Minimap.SetSize, Minimap, diameter, diameter) end
     if Minimap.ClearAllPoints and Minimap.SetPoint then
       pcall(Minimap.ClearAllPoints, Minimap)
       pcall(Minimap.SetPoint, Minimap, "CENTER", hud, "CENTER", 0, 0)
     end
+    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 0) end
+    if Minimap.Show then pcall(Minimap.Show, Minimap) end
   end
   if playerArrow then playerArrow:Hide() end
   return true
@@ -102,11 +174,9 @@ local function RestoreMinimap()
   local s = savedMinimap
   savedMinimap = nil
   pendingRestore = false
-  if Minimap.SetMaskTexture then
-    local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
-    pcall(Minimap.SetMaskTexture, Minimap, square and "Interface\\BUTTONS\\WHITE8X8" or "Interface\\Textures\\MinimapMask")
-  end
+  if Minimap.Hide then pcall(Minimap.Hide, Minimap) end
   if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, s.scale or 1) end
+  if Minimap.SetSize then pcall(Minimap.SetSize, Minimap, s.width or 140, s.height or 140) end
   if Minimap.ClearAllPoints and Minimap.SetPoint and s.points and #s.points > 0 then
     pcall(Minimap.ClearAllPoints, Minimap)
     for i = 1, #s.points do
@@ -114,16 +184,30 @@ local function RestoreMinimap()
     end
   end
   if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, s.alpha or 1) end
+  if Minimap.Show then pcall(Minimap.Show, Minimap) end
   if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, s.mouse ~= false) end
   if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, s.wheel and true or false) end
   if s.rotate ~= nil and SetCVar and GetCVar and GetCVar("rotateMinimap") ~= s.rotate then
     pcall(SetCVar, "rotateMinimap", s.rotate)
+    if Minimap_UpdateRotationSetting then pcall(Minimap_UpdateRotationSetting) end
+  end
+  if s.moved then
+    for i = 1, #s.moved do
+      local m = s.moved[i]
+      pcall(function()
+        m.frame:ClearAllPoints()
+        for p = 1, #m.points do
+          m.frame:SetPoint(unpack(m.points[p]))
+        end
+      end)
+    end
   end
   if s.hidden then
     for i = 1, #s.hidden do
       pcall(s.hidden[i].Show, s.hidden[i])
     end
   end
+  if minimapDummy then minimapDummy:Hide() end
   if playerArrow then playerArrow:Show() end
   if ns.RefreshPins then ns.RefreshPins() end
 end
