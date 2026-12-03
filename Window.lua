@@ -229,7 +229,7 @@ end
 local function BuildGlowPage(page)
   local W = 280
   S.Header(page, "Close-up glow", 0, 0, W)
-  page.glowCheck = S.Check(page, "Light up the node in front of me", "Herbs, ore, chests and your bobber",
+  page.glowCheck = S.Check(page, "Light up the node in front of me", "Herbs, ore, skinning, chests & bobber",
     function(on) ns.Set("glow", on) end,
     "Dim while it's out of reach, a flash when you can gather it, grey when you can't.")
   page.animCheck = S.Check(page, "Glow moves", nil,
@@ -246,16 +246,23 @@ local function BuildGlowPage(page)
   page.powerCheck:SetPoint("TOPLEFT", page.fireCheck, "TOPLEFT", 140, 0)
   page.nameCheck = S.Check(page, "Show its name under the glow", nil,
     function(on) ns.Set("glowName", on) end, "In the game's skill colour. Grey nodes also say the skill they need.")
+  page.skillCheck = S.Check(page, "Show skill", nil,
+    function(on) ns.Set("glowSkill", on) end,
+    "Shows the required gathering skill (Herbalism, Mining, Skinning, Fishing or Lockpicking) under the glow or icon, coloured by difficulty.")
+  page.valueCheck = S.Check(page, "Show AH value", nil,
+    function(on) ns.Set("showValue", on) end,
+    "Shows Auction House value from Goldwright, AuctionMaster, Auctionator or TSM under the node and in minimap / world map tooltips.")
   page.iconCheck = S.Check(page, "Hide the game's small icon on it", nil,
     function(on) ns.Set("glowHideIcon", on) end, "The game floats a little pickaxe or hand over the node. Off: it shows inside the glow.")
-  page.mineCheck = S.Check(page, "Only herbs and ore I can gather", nil,
-    function(on) ns.Set("glowOnlyMine", on) end, "Herbs need Herbalism and veins need Mining, or they don't glow at all.")
+  page.mineCheck = S.Check(page, "Only professions I have", nil,
+    function(on) ns.Set("glowOnlyMine", on) end, "Herbs need Herbalism, veins need Mining, and corpses need Skinning, or they don't glow at all.")
   page.combatCheck = S.Check(page, "Hide in combat", nil,
     function(on) ns.Set("glowCombat", on) end)
   page.instanceCheck = S.Check(page, "Hide in dungeons and raids", nil,
     function(on) ns.Set("glowInstance", on) end)
-  local y = S.Stack({ page.glowCheck, page.animCheck, page.flashCheck, page.sparklesCheck, page.fireCheck, page.nameCheck, page.iconCheck,
+  local y = S.Stack({ page.glowCheck, page.animCheck, page.flashCheck, page.sparklesCheck, page.fireCheck, page.nameCheck, page.skillCheck, page.iconCheck,
     page.mineCheck, page.combatCheck, page.instanceCheck }, 0, -20)
+  page.valueCheck:SetPoint("TOPLEFT", page.skillCheck, "TOPLEFT", 140, 0)
 
   y = y - 10
   S.Header(page, "What glows", 0, y, W)
@@ -272,7 +279,7 @@ local function BuildGlowPage(page)
     page.kinds[i] = check
   end
   page.note = S.Help(page, "", W)
-  page.note:SetPoint("TOPLEFT", 0, y - 100)
+  page.note:SetPoint("TOPLEFT", 0, y - 106)
 
   S.Divider(page, W + 18, 0, 490)
 
@@ -313,7 +320,7 @@ local function BuildGlowPage(page)
   page.reach:SetPoint("TOPLEFT", x + 6, sy - 168)
   S.Tip(page.reach, "Starts to glow from", "How far away a node lights up (dimly, until you're close enough to gather it). The game allows up to 15 yards.")
 
-  local KINDS = { "herb", "ore", "treasure", "fish", "bobber" }
+  local KINDS = { "herb", "ore", "skin", "treasure", "fish", "bobber" }
   page.previewKind = "herb"
   local preview = S.Button(page, "Preview", 120, "Preview",
     "Shows the glow in the middle of your screen: out of reach, in reach, then grey. Each click shows the next colour.")
@@ -740,6 +747,8 @@ function ns.OnSettingsChanged()
     g.fireCheck:SetChecked(db.glowFire ~= false)
     g.powerCheck:SetChecked(db.glowPowerUp ~= false)
     g.nameCheck:SetChecked(db.glowName)
+    g.skillCheck:SetChecked(db.glowSkill ~= false)
+    g.valueCheck:SetChecked(db.showValue ~= false)
     g.iconCheck:SetChecked(db.glowHideIcon)
     g.mineCheck:SetChecked(db.glowOnlyMine)
     g.combatCheck:SetChecked(db.glowCombat)

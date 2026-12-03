@@ -38,6 +38,8 @@ local DEFAULTS = {
   glowFire = true,      -- 1.9.4: Power aura burns as living flames
   glowPowerUp = true,   -- 1.9.5: Power aura powers up with a burst, then crackles
   glowName = true,      -- its name under the light
+  glowSkill = true,     -- required profession skill under the glow/icon
+  showValue = true,     -- show Auction House item value (Goldwright / AuctionMaster / Auctionator / TSM)
   glowHideIcon = true,  -- hide the game's small icon on it while it glows
   glowOnlyMine = true,  -- only herbs/ore if you have Herbalism/Mining
   glowCombat = true,    -- no glow in combat
@@ -76,7 +78,8 @@ local function InitDB()
   db.learned = db.learned or {} -- [node name] = "herb"/"ore" for names not in Nodes.lua
   db.icons = db.icons or {}     -- [node name] = icon of the loot, for learned names
   db.shine = db.shine or { herb = true, ore = true, fish = false, treasure = false } -- kinds that sparkle by themselves
-  db.glowKinds = db.glowKinds or { herb = true, ore = true, treasure = true, fish = true, bobber = true }
+  db.glowKinds = db.glowKinds or { herb = true, ore = true, skin = true, treasure = true, fish = true, bobber = true }
+  if db.glowKinds.skin == nil then db.glowKinds.skin = true end
   local function Clamp(key, lo, hi)
     if type(db[key]) ~= "number" then db[key] = DEFAULTS[key] end
     db[key] = math.max(lo, math.min(hi, math.floor(db[key] + 0.5)))
@@ -89,6 +92,172 @@ local function InitDB()
   db.shineRange = math.max(20, math.min(150, math.floor(db.shineRange + 0.5)))
   ns.db = db
 end
+
+---------------------------------------------------------------------------
+-- Shared prices & currency formatting (used by Glow, Tracker, tooltips)
+---------------------------------------------------------------------------
+
+local priceCache = {}
+local PRICE_TTL = 60
+
+local function GoodPrice(price)
+  return type(price) == "number" and not (issecretvalue and issecretvalue(price)) and price > 0
+end
+
+local function GoldwrightPrice(itemID)
+  local gw = _G.Goldwright
+  if type(gw) ~= "table" or type(gw.ItemData) ~= "function" then return nil end
+  -- Never query GW.ItemData before Goldwright has loaded its data pack on PLAYER_LOGIN,
+  -- otherwise Goldwright's internal cache permanently stores `false` for that itemID.
+  local hasPack = gw.pack ~= nil
+  if not hasPack then
+    local okS, scans = pcall(function() return gw.HouseScans and gw.HouseScans() end)
+    if not (okS and type(scans) == "table" and next(scans) ~= nil) then
+      return nil
+    end
+  end
+  local okH, house = pcall(function() return (gw.House and gw.House()) or gw.house end)
+  local side = (okH and type(house) == "table" and house.side)
+    or (UnitFactionGroup and (UnitFactionGroup("player") == "Horde" and "H" or "A"))
+    or "A"
+  local okD, data = pcall(gw.ItemData, itemID)
+  if okD and type(data) == "table" then
+    local d = data[side] or data.A or data.H or data.N
+    if type(d) == "table" then
+      for _, field in ipairs({ "mv", "min", "avg7", "avg30" }) do
+        local p = d[field]
+        if GoodPrice(p) then return p end
+      end
+    end
+  end
+  if type(gw.RecentPrice) == "function" then
+    local okR, p = pcall(gw.RecentPrice, itemID, side)
+    if okR and GoodPrice(p) then return p end
+  end
+end
+
+-- Returns (copper, fromAuction, sourceName). Cached per itemID (60s for AH, 2s fallback).
+-- Sources: Goldwright -> AuctionMaster -> Auctionator -> TSM -> GetAuctionBuyout -> vendor.
+function ns.ItemPrice(itemID)
+  if type(itemID) ~= "number" or itemID <= 0 then return 0, false, nil end
+  local now = GetTime and GetTime() or 0
+  local cached = priceCache[itemID]
+  if cached then
+    local ttl = cached.a and PRICE_TTL or 2
+    if (now - cached.t) < ttl then
+      return cached.p, cached.a, cached.s
+    end
+  end
+  local price, fromAuction, source = 0, false, nil
+  local gwPrice = GoldwrightPrice(itemID)
+  if GoodPrice(gwPrice) then
+    price, fromAuction, source = gwPrice, true, "Goldwright"
+  end
+  if not fromAuction and AuctionMaster and AuctionMaster.API then
+    local api = AuctionMaster.API
+    if api.GetMarketPrice then
+      local ok, p = pcall(api.GetMarketPrice, itemID)
+      if ok and GoodPrice(p) then price, fromAuction, source = p, true, "AuctionMaster" end
+    end
+    if not fromAuction and api.GetLowestPrice then
+      local ok, p = pcall(api.GetLowestPrice, itemID)
+      if ok and GoodPrice(p) then price, fromAuction, source = p, true, "AuctionMaster" end
+    end
+  end
+  if not fromAuction and Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID then
+    local ok, p = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "Gather Labels", itemID)
+    if ok and GoodPrice(p) then price, fromAuction, source = p, true, "Auctionator" end
+  end
+  if not fromAuction and TSM_API and TSM_API.GetCustomPriceValue then
+    local ok, p = pcall(TSM_API.GetCustomPriceValue, "DBMarket", "i:" .. itemID)
+    if ok and GoodPrice(p) then price, fromAuction, source = p, true, "TSM" end
+  end
+  if not fromAuction and GetAuctionBuyout then
+    local ok, p = pcall(GetAuctionBuyout, itemID)
+    if ok and GoodPrice(p) then price, fromAuction, source = p, true, "AH" end
+  end
+  if price == 0 then
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if getInfo then
+      local ok, p = pcall(function() return select(11, getInfo(itemID)) end)
+      if ok and GoodPrice(p) then price, source = p, "vendor" end
+    end
+  end
+  if not cached then
+    cached = {}
+    priceCache[itemID] = cached
+  end
+  cached.p, cached.a, cached.s, cached.t = price, fromAuction, source, now
+  return price, fromAuction, source
+end
+
+local itemIDByNameCache = {}
+local function LookupItemIDByName(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  local cached = itemIDByNameCache[name]
+  if cached ~= nil then return cached or nil end
+  local id
+  local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if getInstant then
+    local ok, v = pcall(getInstant, name)
+    if ok and type(v) == "number" and v > 0 then id = v end
+  end
+  if not id then
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if getInfo then
+      local ok, _, link = pcall(getInfo, name)
+      if ok and type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
+        local parsed = tonumber(link:match("item:(%d+)"))
+        if parsed and parsed > 0 then id = parsed end
+      end
+    end
+  end
+  itemIDByNameCache[name] = id or false
+  return id
+end
+
+function ns.NodePrice(name)
+  if type(name) ~= "string" or name == "" then return 0, false, nil end
+  local node = ns.NODES[name]
+  local itemID = node and node.item and node.item > 0 and node.item or LookupItemIDByName(name)
+  if itemID then
+    return ns.ItemPrice(itemID)
+  end
+  return 0, false, nil
+end
+
+local GOLD_ICON = "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:2:0|t"
+local SILVER_ICON = "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:2:0|t"
+local COPPER_ICON = "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:2:0|t"
+
+function ns.Money(copper, compact)
+  copper = math.max(0, math.floor(copper or 0))
+  local g = math.floor(copper / 10000)
+  local s = math.floor(copper / 100) % 100
+  local c = copper % 100
+  if compact then
+    if g > 0 then
+      if s > 0 then
+        return string.format("|cffffffff%d|r%s |cffffffff%d|r%s", g, GOLD_ICON, s, SILVER_ICON)
+      end
+      return string.format("|cffffffff%d|r%s", g, GOLD_ICON)
+    elseif s > 0 then
+      if c > 0 then
+        return string.format("|cffffffff%d|r%s |cffffffff%d|r%s", s, SILVER_ICON, c, COPPER_ICON)
+      end
+      return string.format("|cffffffff%d|r%s", s, SILVER_ICON)
+    end
+    return string.format("|cffffffff%d|r%s", c, COPPER_ICON)
+  end
+  if g > 0 then
+    return string.format("|cffffffff%d|r%s |cffffffff%d|r%s |cffffffff%d|r%s", g, GOLD_ICON, s, SILVER_ICON, c, COPPER_ICON)
+  elseif s > 0 then
+    return string.format("|cffffffff%d|r%s |cffffffff%d|r%s", s, SILVER_ICON, c, COPPER_ICON)
+  end
+  return string.format("|cffffffff%d|r%s", c, COPPER_ICON)
+end
+
+ns.QUALITY_HEX = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000" }
 
 ---------------------------------------------------------------------------
 -- Node names and icons
@@ -654,7 +823,7 @@ function ns.Set(key, value)
   if key == "worldMark" and ns.WorldMarkChanged then ns.WorldMarkChanged() end
   if (key == "autoShine" or key == "worldMark" or key == "shineRange" or key == "hideAbove" or key == "hideGrey") and ns.ShineChanged then ns.ShineChanged() end
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
-  if key:find("^glow") and ns.GlowChanged then ns.GlowChanged(key) end
+  if (key:find("^glow") or key == "showValue") and ns.GlowChanged then ns.GlowChanged(key) end
   if (key:find("^map") or key == "shortNames" or key == "hideAbove" or key == "hideGrey") and ns.RefreshMap then ns.RefreshMap() end
 end
 

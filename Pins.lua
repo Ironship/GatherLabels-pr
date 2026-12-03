@@ -103,6 +103,12 @@ local function PinOnEnter(self)
     if i == 1 then GameTooltip:SetText(text) else GameTooltip:AddLine(text, 1, 1, 1) end
     local skill = ns.SkillText(name)
     if skill then GameTooltip:AddLine("   " .. skill) end
+    if ns.db and ns.db.showValue and ns.NodePrice then
+      local price, isAH = ns.NodePrice(name)
+      if isAH and price and price > 0 then
+        GameTooltip:AddLine("   AH: " .. ns.Money(price, true), 0.72, 0.67, 0.56)
+      end
+    end
   end
   if self.level then GameTooltip:AddLine(self.level == "above" and "Above you" or "Below you", 1, 0.82, 0) end
   if self.spot and self.spot.cave then GameTooltip:AddLine("In a cave or building", 0.8, 0.6, 0.4) end

@@ -26,52 +26,7 @@ local function Started()
   return session.nodes > 0 or session.catches > 0
 end
 
----------------------------------------------------------------------------
--- Prices
----------------------------------------------------------------------------
-
--- Auction price from Auctionator or TradeSkillMaster when installed,
--- otherwise what a vendor pays.
--- A usable price: a plain positive number (price addons can hand back
--- anything, Retail even unreadable values).
-local function Good(price)
-  return type(price) == "number" and not (issecretvalue and issecretvalue(price)) and price > 0
-end
-
-local function Price(itemID)
-  if Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID then
-    local ok, price = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "Gather Labels", itemID)
-    if ok and Good(price) then return price, true end
-  end
-  if TSM_API and TSM_API.GetCustomPriceValue then
-    local ok, price = pcall(TSM_API.GetCustomPriceValue, "DBMarket", "i:" .. itemID)
-    if ok and Good(price) then return price, true end
-  end
-  local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-  if getInfo then
-    local price = select(11, getInfo(itemID))
-    if Good(price) then return price, false end
-  end
-  return 0, false
-end
-
-local GOLD_ICON = "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:2:0|t"
-local SILVER_ICON = "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:2:0|t"
-local COPPER_ICON = "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:2:0|t"
-
-local function Money(copper)
-  copper = math.max(0, math.floor(copper or 0))
-  local g = math.floor(copper / 10000)
-  local s = math.floor(copper / 100) % 100
-  local c = copper % 100
-  if g > 0 then
-    return string.format("|cffffffff%d|r%s |cffffffff%d|r%s |cffffffff%d|r%s", g, GOLD_ICON, s, SILVER_ICON, c, COPPER_ICON)
-  elseif s > 0 then
-    return string.format("|cffffffff%d|r%s |cffffffff%d|r%s", s, SILVER_ICON, c, COPPER_ICON)
-  end
-  return string.format("|cffffffff%d|r%s", c, COPPER_ICON)
-end
-
+-- Prices & currency formatting are shared via Core.lua (ns.ItemPrice, ns.Money).
 local function Duration(seconds)
   seconds = math.floor(seconds)
   return string.format("%d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
@@ -186,15 +141,15 @@ local function Refresh()
   if valueVersion ~= lootVersion or GetTime() - valueTime > 60 then
     valueTotal, valueAuction = 0, false
     for id, item in pairs(session.loot) do
-      local price, fromAuction = Price(id)
+      local price, fromAuction = ns.ItemPrice(id)
       valueTotal = valueTotal + price * item.count
       valueAuction = valueAuction or fromAuction
     end
     valueVersion, valueTime = lootVersion, GetTime()
   end
   local total, auction = valueTotal, valueAuction
-  local value = "Value: " .. Money(total) .. (auction and " |cffaaaaaa(auction)|r" or " |cffaaaaaa(vendor)|r")
-  if elapsed >= 60 and total > 0 then value = value .. "\n" .. Money(total / hours) .. " |cffaaaaaaan hour|r" end
+  local value = "Value: " .. ns.Money(total) .. (auction and " |cffaaaaaa(auction)|r" or " |cffaaaaaa(vendor)|r")
+  if elapsed >= 60 and total > 0 then value = value .. "\n" .. ns.Money(total / hours) .. " |cffaaaaaaan hour|r" end
   panel.value:SetText(value)
 
   if sortedVersion ~= lootVersion then
