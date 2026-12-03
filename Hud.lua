@@ -38,38 +38,55 @@ local function CanTouchMinimap()
   return true
 end
 
+local function IsSafeFrame(f)
+  if type(f) ~= "table" then return false end
+  if f.IsForbidden then
+    local ok, forb = pcall(f.IsForbidden, f)
+    if not ok or forb then return false end
+  end
+  if f.IsProtected then
+    local ok, prot = pcall(f.IsProtected, f)
+    if not ok or prot then return false end
+  end
+  return true
+end
+
 local function ReanchorMinimapDependents(dummy, movedList)
   local containers = { MinimapCluster, MinimapBackdrop, UIParent }
   local seen = {}
   for cIdx = 1, #containers do
     local container = containers[cIdx]
     if container and container.GetChildren then
-      local kids = { container:GetChildren() }
-      for i = 1, #kids do
-        local f = kids[i]
-        if f and not seen[f] and f ~= Minimap and f ~= hud and f ~= dummy
-            and f ~= MinimapCluster and f ~= MinimapBackdrop
-            and not (f.IsProtected and f:IsProtected())
-            and f.GetNumPoints and f.GetPoint then
-          seen[f] = true
-          local n = f:GetNumPoints() or 0
-          local usesMinimap = false
-          local origPts = {}
-          for p = 1, n do
-            local pt = { f:GetPoint(p) }
-            origPts[p] = pt
-            if pt[2] == Minimap then usesMinimap = true end
-          end
-          if usesMinimap then
-            local ok = pcall(function()
-              f:ClearAllPoints()
-              for p = 1, n do
-                local pt = origPts[p]
-                f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
+      local okKids, kids = pcall(function() return { container:GetChildren() } end)
+      if okKids and kids then
+        for i = 1, #kids do
+          local f = kids[i]
+          if f and not seen[f] and f ~= Minimap and f ~= hud and f ~= dummy
+              and f ~= MinimapCluster and f ~= MinimapBackdrop
+              and IsSafeFrame(f) and f.GetNumPoints and f.GetPoint then
+            seen[f] = true
+            local okN, n = pcall(f.GetNumPoints, f)
+            n = (okN and type(n) == "number") and n or 0
+            local usesMinimap = false
+            local origPts = {}
+            for p = 1, n do
+              local okP, a, b, c, d, e = pcall(f.GetPoint, f, p)
+              if okP then
+                origPts[p] = { a, b, c, d, e }
+                if b == Minimap then usesMinimap = true end
               end
-            end)
-            if ok then
-              movedList[#movedList + 1] = { frame = f, points = origPts }
+            end
+            if usesMinimap and #origPts == n then
+              local ok = pcall(function()
+                f:ClearAllPoints()
+                for p = 1, n do
+                  local pt = origPts[p]
+                  f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
+                end
+              end)
+              if ok then
+                movedList[#movedList + 1] = { frame = f, points = origPts }
+              end
             end
           end
         end
@@ -115,7 +132,7 @@ local function MountMinimap(diameter)
       local kids = { Minimap:GetChildren() }
       for i = 1, #kids do
         local c = kids[i]
-        if c and c.IsShown and c:IsShown() and not (c.IsProtected and c:IsProtected()) then
+        if IsSafeFrame(c) and c.IsShown and c:IsShown() then
           if pcall(c.Hide, c) then hidden[#hidden + 1] = c end
         end
       end
