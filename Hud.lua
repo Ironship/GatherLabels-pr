@@ -7,6 +7,7 @@ local _, ns = ...
 
 local RING_TEX = "Interface\\AddOns\\GatherLabels\\Media\\Ring"
 local GLOW_TEX = "Interface\\AddOns\\GatherLabels\\Media\\Glow"
+local EMPTY_MASK = "Interface\\AddOns\\GatherLabels\\Media\\EmptyMask"
 local COVER_DIST_SQ = 225 -- 15 yards
 local CARDINALS = {
   { label = "N", angle = 0, gold = true },
@@ -23,7 +24,114 @@ local inCombat = false
 local dirty = true
 local driverRunning = false
 local wait = 0
-local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans
+local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange
+local savedMinimap, pendingRestore = nil, false
+
+function ns.HudMinimapMounted()
+  return savedMinimap ~= nil
+end
+
+local function CanTouchMinimap()
+  if not Minimap then return false end
+  if InCombatLockdown and InCombatLockdown() and Minimap.IsProtected and Minimap:IsProtected() then
+    return false
+  end
+  return true
+end
+
+local function MountMinimap(diameter)
+  if not CanTouchMinimap() or not hud then return false end
+  if not savedMinimap then
+    local pts = {}
+    if Minimap.GetNumPoints and Minimap.GetPoint then
+      for i = 1, Minimap:GetNumPoints() do
+        pts[i] = { Minimap:GetPoint(i) }
+      end
+    end
+    local w, h = Minimap.GetSize and Minimap:GetSize() or 140, 140
+    local hidden = {}
+    if Minimap.GetChildren then
+      local kids = { Minimap:GetChildren() }
+      for i = 1, #kids do
+        local c = kids[i]
+        if c and c.IsShown and c:IsShown() and not (c.IsProtected and c:IsProtected()) then
+          if pcall(c.Hide, c) then hidden[#hidden + 1] = c end
+        end
+      end
+    end
+    savedMinimap = {
+      points = pts,
+      width = (type(w) == "number" and w > 0) and w or 140,
+      height = (type(h) == "number" and h > 0) and h or 140,
+      scale = (Minimap.GetScale and Minimap:GetScale()) or 1,
+      alpha = (Minimap.GetAlpha and Minimap:GetAlpha()) or 1,
+      mouse = Minimap.IsMouseEnabled and Minimap:IsMouseEnabled(),
+      wheel = Minimap.IsMouseWheelEnabled and Minimap:IsMouseWheelEnabled(),
+      rotate = GetCVar and GetCVar("rotateMinimap"),
+      hidden = hidden,
+    }
+    if Minimap.SetMaskTexture then pcall(Minimap.SetMaskTexture, Minimap, EMPTY_MASK) end
+    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 1) end
+    if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, false) end
+    if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, false) end
+    if savedMinimap.rotate ~= "1" and SetCVar then pcall(SetCVar, "rotateMinimap", "1") end
+    if ns.RefreshPins then ns.RefreshPins() end
+  end
+  local parent = Minimap.GetParent and Minimap:GetParent()
+  local parentScale = (parent and parent.GetEffectiveScale and parent:GetEffectiveScale()) or 1
+  local hudScale = (hud.GetEffectiveScale and hud:GetEffectiveScale()) or 1
+  local targetScale = (diameter * hudScale) / (savedMinimap.width * parentScale)
+  if targetScale > 0 and savedMinimap.appliedScale ~= targetScale then
+    savedMinimap.appliedScale = targetScale
+    if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, targetScale) end
+    if Minimap.ClearAllPoints and Minimap.SetPoint then
+      pcall(Minimap.ClearAllPoints, Minimap)
+      pcall(Minimap.SetPoint, Minimap, "CENTER", hud, "CENTER", 0, 0)
+    end
+  end
+  if playerArrow then playerArrow:Hide() end
+  return true
+end
+
+local function RestoreMinimap()
+  if not savedMinimap then return end
+  if not CanTouchMinimap() then
+    pendingRestore = true
+    return
+  end
+  local s = savedMinimap
+  savedMinimap = nil
+  pendingRestore = false
+  if Minimap.SetMaskTexture then
+    local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
+    pcall(Minimap.SetMaskTexture, Minimap, square and "Interface\\BUTTONS\\WHITE8X8" or "Interface\\Textures\\MinimapMask")
+  end
+  if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, s.scale or 1) end
+  if Minimap.ClearAllPoints and Minimap.SetPoint and s.points and #s.points > 0 then
+    pcall(Minimap.ClearAllPoints, Minimap)
+    for i = 1, #s.points do
+      pcall(Minimap.SetPoint, Minimap, unpack(s.points[i]))
+    end
+  end
+  if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, s.alpha or 1) end
+  if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, s.mouse ~= false) end
+  if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, s.wheel and true or false) end
+  if s.rotate ~= nil and SetCVar and GetCVar and GetCVar("rotateMinimap") ~= s.rotate then
+    pcall(SetCVar, "rotateMinimap", s.rotate)
+  end
+  if s.hidden then
+    for i = 1, #s.hidden do
+      pcall(s.hidden[i].Show, s.hidden[i])
+    end
+  end
+  if playerArrow then playerArrow:Show() end
+  if ns.RefreshPins then ns.RefreshPins() end
+end
+
+local function HideHud()
+  RestoreMinimap()
+  if hud and hud:IsShown() then hud:Hide() end
+end
 
 local function EnsureHud()
   if hud then return hud end
@@ -229,9 +337,16 @@ end
 local function DrawHud(continent, px, py, facing)
   local db = ns.db
   if not db or not hud then return end
-  local diameter = db.hudSize or 280
+  local diameter = db.hudSize or 260
   local half = diameter * 0.5
-  local range = db.hudRange or 180
+  local mounted = false
+  if db.hudLiveDots ~= false then
+    mounted = MountMinimap(diameter)
+  else
+    RestoreMinimap()
+  end
+  if not mounted and playerArrow then playerArrow:Show() end
+  local range = (mounted and ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)
   local pixelsPerYard = half / range
   local edge = half - 6
   local edgeSq = edge * edge
@@ -248,7 +363,7 @@ local function DrawHud(continent, px, py, facing)
   ringInner:SetShown(showCompass)
   rangeLabel:SetShown(showCompass)
   if showCompass then
-    rangeLabel:SetText(range .. " yd")
+    rangeLabel:SetText(math.floor(range + 0.5) .. " yd")
     local cr = half + 9
     for i, c in ipairs(CARDINALS) do
       local fs = cardinals[i]
@@ -366,13 +481,13 @@ local function OnUpdate(_, elapsed)
   wait = 0.05
   local db = ns.db
   if not db or not db.hudEnabled or (db.hudCombat and inCombat) then
-    if hud and hud:IsShown() then hud:Hide() end
+    HideHud()
     return
   end
   local continent, px, py = ns.PlayerWorldPos()
   local facing = GetPlayerFacing and GetPlayerFacing()
   if not continent or not facing then
-    if hud and hud:IsShown() then hud:Hide() end
+    HideHud()
     return
   end
   EnsureHud()
@@ -380,13 +495,14 @@ local function OnUpdate(_, elapsed)
   local activeRoute = ns.CurrentRoute and ns.CurrentRoute()
   local rIdx = activeRoute and activeRoute.index or 0
   local scans = ns.liveScans or 0
+  local curRange = (db.hudLiveDots ~= false and ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)
   if not dirty and continent == lastContinent and facing == lastFacing and rIdx == lastRouteIdx
-      and scans == lastLiveScans
+      and scans == lastLiveScans and curRange == lastRange
       and lastX and ((px - lastX) ^ 2 + (py - lastY) ^ 2 < 0.09) then
     return
   end
   dirty = false
-  lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans = continent, px, py, facing, rIdx, scans
+  lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange = continent, px, py, facing, rIdx, scans, curRange
   DrawHud(continent, px, py, facing)
 end
 
@@ -405,7 +521,7 @@ local function SyncDriver()
       driverRunning = false
       driver:SetScript("OnUpdate", nil)
     end
-    if hud then hud:Hide() end
+    HideHud()
   end
 end
 
@@ -429,16 +545,20 @@ BINDING_NAME_GATHERLABELS_HUD = "Toggle Farm HUD"
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", function(_, event)
   if event == "PLAYER_REGEN_DISABLED" then
     inCombat = true
-    if hud and ns.db and ns.db.hudCombat then hud:Hide() end
+    if ns.db and ns.db.hudCombat then HideHud() end
   elseif event == "PLAYER_REGEN_ENABLED" then
     inCombat = false
+    if pendingRestore then RestoreMinimap() end
     dirty = true
     wait = 0
+  elseif event == "PLAYER_LOGOUT" then
+    RestoreMinimap()
   elseif event == "PLAYER_LOGIN" then
     inCombat = InCombatLockdown and InCombatLockdown() == true or false
     SyncDriver()

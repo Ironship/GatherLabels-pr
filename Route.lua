@@ -311,7 +311,7 @@ local function DrawRoute(continent, px, py, facing)
   local radius = continent and ns.MinimapRadius()
   local half = Minimap:GetWidth() / 2
   local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
-  local enabled = ns.db and ns.db.enabled
+  local enabled = ns.db and ns.db.enabled and not (ns.HudMinimapMounted and ns.HudMinimapMounted())
   local d = drawn
   if d.route == route and d.index == (route and route.index) and d.n == (route and #route.stops)
       and d.continent == continent and d.px == px and d.py == py and d.facing == facing
