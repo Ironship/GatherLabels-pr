@@ -389,6 +389,31 @@ local function MountMinimap(diameter)
   return true
 end
 
+local BLOB_RESTORE = {
+  { "SetQuestBlobRingAlpha", 1 },
+  { "SetQuestBlobInsideAlpha", 0.25 },
+  { "SetQuestBlobOutsideAlpha", 0.25 },
+  { "SetArchBlobRingAlpha", 1 },
+  { "SetArchBlobInsideAlpha", 0.25 },
+  { "SetArchBlobOutsideAlpha", 0.25 },
+  { "SetTaskBlobRingAlpha", 1 },
+  { "SetTaskBlobInsideAlpha", 0.25 },
+  { "SetTaskBlobOutsideAlpha", 0.25 },
+}
+
+local function ApplySeamlessMinimap(on)
+  if not Minimap then return end
+  if savedMinimap and savedMinimap.seamlessApplied == on then return end
+  for i = 1, #BLOB_RESTORE do
+    local fn, defAlpha = BLOB_RESTORE[i][1], BLOB_RESTORE[i][2]
+    if Minimap[fn] then pcall(Minimap[fn], Minimap, on and 0 or defAlpha) end
+  end
+  if Minimap.SetPlayerTexture then
+    pcall(Minimap.SetPlayerTexture, Minimap, on and "" or "Interface\\Minimap\\MinimapArrow")
+  end
+  if savedMinimap then savedMinimap.seamlessApplied = on end
+end
+
 local function RestoreMinimap()
   if not savedMinimap then return end
   if not CanTouchMinimap() then
@@ -396,6 +421,7 @@ local function RestoreMinimap()
     return
   end
   local s = savedMinimap
+  if s.seamlessApplied then ApplySeamlessMinimap(false) end
   savedMinimap = nil
   pendingRestore = false
   if Minimap.Hide then pcall(Minimap.Hide, Minimap) end
@@ -653,13 +679,18 @@ local function DrawHud(continent, px, py, facing)
   if not db or not hud then return end
   local diameter = db.hudSize or 260
   local half = diameter * 0.5
+  local seamless = db.hudSeamless and true or false
   local mounted = false
-  if db.hudLiveDots ~= false then
+  if seamless or db.hudLiveDots ~= false then
     mounted = MountMinimap(diameter)
   else
     RestoreMinimap()
   end
-  if not mounted and playerArrow then playerArrow:Show() end
+  if mounted then
+    ApplySeamlessMinimap(seamless)
+  elseif playerArrow then
+    playerArrow:SetShown(not seamless)
+  end
   local range = (mounted and ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)
   local pixelsPerYard = half / range
   local edge = half - 6
@@ -671,6 +702,18 @@ local function DrawHud(continent, px, py, facing)
     ringInner:SetSize(diameter * 0.5, diameter * 0.5)
   end
   hud:SetAlpha((db.hudAlpha or 75) / 100)
+
+  if seamless then
+    ringOuter:Hide()
+    ringInner:Hide()
+    rangeLabel:Hide()
+    if playerArrow then playerArrow:Hide() end
+    for i = 1, #cardinals do cardinals[i]:Hide() end
+    for i = 1, #hudLines do hudLines[i]:Hide() end
+    for i = 1, #hudPins do hudPins[i]:Hide() end
+    linesUsed, pinsUsed = 0, 0
+    return
+  end
 
   local showCompass = db.hudCompass ~= false
   ringOuter:SetShown(showCompass)
