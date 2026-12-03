@@ -122,6 +122,7 @@ local function GetPin(i)
   local pin = pins[i]
   if pin then return pin end
   pin = CreateFrame("Frame", nil, Minimap)
+  pin._glMinimapChild = true
   pin:SetFrameLevel(Minimap:GetFrameLevel() + 2)
   pin.icon = pin:CreateTexture(nil, "ARTWORK")
   pin.icon:SetAllPoints()

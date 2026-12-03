@@ -254,6 +254,7 @@ end
 ---------------------------------------------------------------------------
 
 local overlay = CreateFrame("Frame", nil, Minimap)
+overlay._glMinimapChild = true
 overlay:SetAllPoints()
 overlay:SetFrameLevel(Minimap:GetFrameLevel() + 1)
 local lines, linesUsed = {}, 0

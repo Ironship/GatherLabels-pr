@@ -51,9 +51,59 @@ local function IsSafeFrame(f)
   return true
 end
 
+local function ParkChildOnDummy(f, dummy, movedList, reparent)
+  if not f or f == Minimap or f == hud or f == dummy or f == MinimapCluster or f._glMinimapChild then return end
+  if not IsSafeFrame(f) or not f.GetNumPoints or not f.GetPoint then return end
+  local okN, n = pcall(f.GetNumPoints, f)
+  n = (okN and type(n) == "number") and n or 0
+  local usesMinimap = false
+  local origPts = {}
+  for p = 1, n do
+    local okP, a, b, c, d, e = pcall(f.GetPoint, f, p)
+    if okP then
+      origPts[p] = { a, b, c, d, e }
+      if b == Minimap then usesMinimap = true end
+    end
+  end
+  if not reparent and not usesMinimap then return end
+  local origParent = reparent and (f.GetParent and f:GetParent()) or nil
+  local ok = pcall(function()
+    if reparent and f.SetParent then f:SetParent(dummy) end
+    if usesMinimap and #origPts == n then
+      f:ClearAllPoints()
+      for p = 1, n do
+        local pt = origPts[p]
+        f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
+      end
+    end
+  end)
+  if ok then
+    movedList[#movedList + 1] = {
+      frame = f,
+      parent = origParent,
+      points = (usesMinimap and #origPts == n) and origPts or nil,
+    }
+  end
+end
+
 local function ReanchorMinimapDependents(dummy, movedList)
-  local containers = { MinimapCluster, MinimapBackdrop, UIParent }
   local seen = {}
+  -- Reparent direct children of Minimap (addon buttons, LibDBIcon, MinimapBackdrop, coords)
+  -- onto the corner dummy so they remain visible and clickable in the minimap's original spot.
+  if Minimap and Minimap.GetChildren then
+    local okKids, kids = pcall(function() return { Minimap:GetChildren() } end)
+    if okKids and kids then
+      for i = 1, #kids do
+        local f = kids[i]
+        if f and not seen[f] then
+          seen[f] = true
+          ParkChildOnDummy(f, dummy, movedList, true)
+        end
+      end
+    end
+  end
+  -- Re-anchor sibling/UIParent frames anchored to Minimap onto the corner dummy too.
+  local containers = { MinimapCluster, MinimapBackdrop, UIParent }
   for cIdx = 1, #containers do
     local container = containers[cIdx]
     if container and container.GetChildren then
@@ -61,33 +111,9 @@ local function ReanchorMinimapDependents(dummy, movedList)
       if okKids and kids then
         for i = 1, #kids do
           local f = kids[i]
-          if f and not seen[f] and f ~= Minimap and f ~= hud and f ~= dummy
-              and f ~= MinimapCluster and f ~= MinimapBackdrop
-              and IsSafeFrame(f) and f.GetNumPoints and f.GetPoint then
+          if f and not seen[f] and f ~= MinimapBackdrop then
             seen[f] = true
-            local okN, n = pcall(f.GetNumPoints, f)
-            n = (okN and type(n) == "number") and n or 0
-            local usesMinimap = false
-            local origPts = {}
-            for p = 1, n do
-              local okP, a, b, c, d, e = pcall(f.GetPoint, f, p)
-              if okP then
-                origPts[p] = { a, b, c, d, e }
-                if b == Minimap then usesMinimap = true end
-              end
-            end
-            if usesMinimap and #origPts == n then
-              local ok = pcall(function()
-                f:ClearAllPoints()
-                for p = 1, n do
-                  local pt = origPts[p]
-                  f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
-                end
-              end)
-              if ok then
-                movedList[#movedList + 1] = { frame = f, points = origPts }
-              end
-            end
+            ParkChildOnDummy(f, dummy, movedList, false)
           end
         end
       end
@@ -112,13 +138,19 @@ local function MountMinimap(diameter)
     end
     local origScale = (Minimap.GetScale and Minimap:GetScale()) or 1
 
-    -- Place an invisible placeholder at the minimap's original corner spot so addon
-    -- buttons anchored to Minimap (e.g. Atlas, Goldwright, LibDBIcon) stay parked there.
+    -- Place an invisible placeholder at the minimap's original corner spot so all
+    -- minimap addon buttons & controls stay visible and clickable right where they belong.
     if not minimapDummy then
       minimapDummy = CreateFrame("Frame", "GatherLabelsMinimapDummy", Minimap:GetParent() or UIParent)
       minimapDummy:EnableMouse(false)
     end
     minimapDummy:SetParent(Minimap:GetParent() or UIParent)
+    if Minimap.GetFrameStrata and minimapDummy.SetFrameStrata then
+      pcall(minimapDummy.SetFrameStrata, minimapDummy, Minimap:GetFrameStrata())
+    end
+    if Minimap.GetFrameLevel and minimapDummy.SetFrameLevel then
+      pcall(minimapDummy.SetFrameLevel, minimapDummy, Minimap:GetFrameLevel())
+    end
     minimapDummy:SetSize(w, h)
     minimapDummy:SetScale(origScale)
     minimapDummy:ClearAllPoints()
@@ -127,16 +159,6 @@ local function MountMinimap(diameter)
     end
     minimapDummy:Show()
 
-    local hidden = {}
-    if Minimap.GetChildren then
-      local kids = { Minimap:GetChildren() }
-      for i = 1, #kids do
-        local c = kids[i]
-        if IsSafeFrame(c) and c.IsShown and c:IsShown() then
-          if pcall(c.Hide, c) then hidden[#hidden + 1] = c end
-        end
-      end
-    end
     local moved = {}
     ReanchorMinimapDependents(minimapDummy, moved)
 
@@ -149,7 +171,6 @@ local function MountMinimap(diameter)
       mouse = Minimap.IsMouseEnabled and Minimap:IsMouseEnabled(),
       wheel = Minimap.IsMouseWheelEnabled and Minimap:IsMouseWheelEnabled(),
       rotate = GetCVar and GetCVar("rotateMinimap"),
-      hidden = hidden,
       moved = moved,
     }
     -- SetAlpha(0) hides the minimap terrain tiles while Blizzard's C++ tracking blips
@@ -212,16 +233,14 @@ local function RestoreMinimap()
     for i = 1, #s.moved do
       local m = s.moved[i]
       pcall(function()
-        m.frame:ClearAllPoints()
-        for p = 1, #m.points do
-          m.frame:SetPoint(unpack(m.points[p]))
+        if m.parent and m.frame.SetParent then m.frame:SetParent(m.parent) end
+        if m.points then
+          m.frame:ClearAllPoints()
+          for p = 1, #m.points do
+            m.frame:SetPoint(unpack(m.points[p]))
+          end
         end
       end)
-    end
-  end
-  if s.hidden then
-    for i = 1, #s.hidden do
-      pcall(s.hidden[i].Show, s.hidden[i])
     end
   end
   if minimapDummy then minimapDummy:Hide() end
