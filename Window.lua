@@ -642,9 +642,9 @@ local function BuildHudPage(page)
   page.hudLiveDotsCheck = S.Check(page, "Show live tracking dots (Find Herbs/Ore)", nil,
     function(on) ns.Set("hudLiveDots", on) end,
     "Projects Blizzard's transparent Minimap tracking layer onto the HUD so real-time Find Herbs / Find Minerals / Find Treasure golden dots appear in the center of your screen. Automatically restores your Minimap when hidden or in combat.")
-  page.hudSeamlessCheck = S.Check(page, "Seamless mode (Find icons only)", nil,
+  page.hudSeamlessCheck = S.Check(page, "Seamless mode (no rings, compass or blobs)", nil,
     function(on) ns.Set("hudSeamless", on) end,
-    "Hides the brass rings, compass letters, quest blobs, route and saved pins — leaving only live Find Herbs / Find Minerals / Find Treasure icons floating seamlessly over the world.")
+    "Hides the brass rings, compass letters, center arrow and quest blobs — leaving your saved nodes and live Find Herbs / Find Minerals / Find Treasure icons floating seamlessly over the world.")
   page.hudLabelsCheck = S.Check(page, "Show node names on HUD", nil,
     function(on) ns.Set("hudLabels", on) end)
   page.hudRouteCheck = S.Check(page, "Show farming route on HUD", nil,
@@ -863,12 +863,12 @@ function ns.OnSettingsChanged()
     h.hudCompassCheck:SetChecked(db.hudCompass ~= false)
     h.hudCombatCheck:SetChecked(db.hudCombat ~= false)
     local hudAlpha = db.hudEnabled and 1 or 0.45
-    local detailAlpha = (db.hudEnabled and not seamless) and 1 or 0.45
-    h.hudLiveDotsCheck:SetAlpha(detailAlpha)
+    local nonSeamlessAlpha = (db.hudEnabled and not seamless) and 1 or 0.45
+    h.hudLiveDotsCheck:SetAlpha(nonSeamlessAlpha)
     h.hudSeamlessCheck:SetAlpha(hudAlpha)
-    h.hudLabelsCheck:SetAlpha(detailAlpha)
-    h.hudRouteCheck:SetAlpha(detailAlpha)
-    h.hudCompassCheck:SetAlpha(detailAlpha)
+    h.hudLabelsCheck:SetAlpha(hudAlpha)
+    h.hudRouteCheck:SetAlpha(hudAlpha)
+    h.hudCompassCheck:SetAlpha(nonSeamlessAlpha)
     h.hudCombatCheck:SetAlpha(hudAlpha)
     h.sizeSlider:Sync(db.hudSize or 260)
     h.rangeSlider:Sync(db.hudRange or 160)
@@ -878,7 +878,7 @@ function ns.OnSettingsChanged()
     h.alphaSlider:SetAlpha(hudAlpha)
     if h.hudNote then
       if seamless then
-        h.hudNote:SetText("Seamless mode: zero rings, compass or quest blobs — only live Find Herbs / Find Minerals / Find Treasure icons floating cleanly over the world.")
+        h.hudNote:SetText("Seamless mode: zero rings, compass, center arrow or quest blobs — only your saved nodes and live Find Herbs / Find Minerals / Find Treasure icons floating cleanly over the world.")
       elseif db.hudLiveDots ~= false then
         h.hudNote:SetText("Live golden tracking dots from Find Herbs / Find Minerals / Find Treasure are projected directly from the Minimap (zoom controls range). Your Minimap returns to the corner automatically when HUD is off or in combat.")
       else

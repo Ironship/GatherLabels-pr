@@ -67,7 +67,7 @@ local DEFAULTS = {
   hudCompass = true,-- cardinal markers and range rings
   hudCombat = true, -- auto-hide HUD in combat
   hudLiveDots = true, -- project Blizzard's transparent Minimap tracking dots onto HUD
-  hudSeamless = false, -- hide all rings/compass/blobs and show only live Find tracking icons
+  hudSeamless = false, -- hide rings/compass/arrow/blobs while keeping nodes & live Find icons
 }
 
 local PREFIX = ns.Skin.Prefix("Gather Labels", "Interface\\Icons\\INV_Misc_Flower_02")

@@ -703,19 +703,7 @@ local function DrawHud(continent, px, py, facing)
   end
   hud:SetAlpha((db.hudAlpha or 75) / 100)
 
-  if seamless then
-    ringOuter:Hide()
-    ringInner:Hide()
-    rangeLabel:Hide()
-    if playerArrow then playerArrow:Hide() end
-    for i = 1, #cardinals do cardinals[i]:Hide() end
-    for i = 1, #hudLines do hudLines[i]:Hide() end
-    for i = 1, #hudPins do hudPins[i]:Hide() end
-    linesUsed, pinsUsed = 0, 0
-    return
-  end
-
-  local showCompass = db.hudCompass ~= false
+  local showCompass = (not seamless) and (db.hudCompass ~= false)
   ringOuter:SetShown(showCompass)
   ringInner:SetShown(showCompass)
   rangeLabel:SetShown(showCompass)
