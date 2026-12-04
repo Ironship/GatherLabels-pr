@@ -551,14 +551,49 @@ function ns.OnGathered(name, continent, x, y)
   Refresh()
 end
 
+local lootCountedForCast = false
+local lootPrintedForCast = false
+local pendingChatLoot, chatLootScheduled = {}, false
+
+function ns.OnGatherStarted()
+  ns.lastGatherCastTime = GetTime()
+  lootCountedForCast = false
+  lootPrintedForCast = false
+end
+
+local function PrintChatLootSummary(parts, nodeTotal)
+  if not (ns.db and ns.db.chatLootValue and ns.Print) or not parts or #parts == 0 then return end
+  local sessionVal = 0
+  if session and session.loot then
+    for id, item in pairs(session.loot) do
+      sessionVal = sessionVal + (ItemPrice(id) or 0) * (item.count or 0)
+    end
+  end
+  if sessionVal < nodeTotal then sessionVal = nodeTotal end
+  local itemsText = table.concat(parts, ", ")
+  if nodeTotal > 0 then
+    ns.Print(string.format("Loot: %s \226\128\148 %s  |cffaaaaaa(Session: %s)|r",
+      itemsText, FormatMoney(nodeTotal, true), FormatMoney(sessionVal, true)))
+  elseif sessionVal > 0 then
+    ns.Print(string.format("Loot: %s  |cffaaaaaa(Session: %s)|r",
+      itemsText, FormatMoney(sessionVal, true)))
+  else
+    ns.Print("Loot: " .. itemsText)
+  end
+  lootPrintedForCast = true
+end
+
 local function CountLootInner()
   local count = (GetNumLootItems and GetNumLootItems()) or 0
   local zoneValue = 0
+  local foundAny = false
   local chatParts = (ns.db and ns.db.chatLootValue) and {} or nil
   for slot = 1, count do
     local link = GetLootSlotLink(slot)
-    local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+    local readableLink = type(link) == "string" and not (issecretvalue and issecretvalue(link))
+    local id = readableLink and tonumber(link:match("item:(%d+)"))
     if id then
+      foundAny = true
       local icon, name, quantity, _, quality = GetLootSlotInfo(slot)
       local qty = tonumber(quantity) or 1
       local item = session.loot[id]
@@ -569,29 +604,127 @@ local function CountLootInner()
       item.count = item.count + qty
       item.icon, item.name = icon or item.icon, name or item.name
       item.quality = tonumber(quality) or item.quality
-      local p = ItemPrice(id)
+      local p = ItemPrice(id) or 0
       zoneValue = zoneValue + p * qty
       if chatParts then
         chatParts[#chatParts + 1] = qty > 1 and (link .. "x" .. qty) or link
       end
     end
   end
+  if foundAny then
+    lootCountedForCast = true
+  end
   if zoneValue > 0 then
     local z = EnsureZone(CurrentZoneName())
     z.value = (z.value or 0) + zoneValue
   end
-  if chatParts and #chatParts > 0 and ns.Print then
-    local sessionVal = 0
-    for id, item in pairs(session.loot) do
-      sessionVal = sessionVal + ItemPrice(id) * (item.count or 0)
+  if chatParts and #chatParts > 0 then
+    PrintChatLootSummary(chatParts, zoneValue)
+  end
+end
+
+-- Locale-safe self-loot patterns for CHAT_MSG_LOOT fallback (fast Auto-Loot addons,
+-- Skinning, Fishing, or clients where LOOT_READY fires before UNIT_SPELLCAST_SUCCEEDED).
+local SELF_LOOT_PATTERNS = {}
+local function BuildSelfLootPatterns()
+  wipe(SELF_LOOT_PATTERNS)
+  local globals = {
+    "LOOT_ITEM_SELF_MULTIPLE",
+    "LOOT_ITEM_SELF",
+    "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
+    "LOOT_ITEM_PUSHED_SELF",
+  }
+  for i = 1, #globals do
+    local fmt = _G[globals[i]]
+    if type(fmt) == "string" and fmt ~= "" then
+      local pat = fmt:gsub("%%%d*%$?s", "\1S\1"):gsub("%%%d*%$?d", "\1D\1")
+      pat = pat:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+      pat = pat:gsub("\1S\1", "(.+)"):gsub("\1D\1", "(%%d+)")
+      SELF_LOOT_PATTERNS[#SELF_LOOT_PATTERNS + 1] = "^" .. pat .. "$"
     end
-    local itemsText = table.concat(chatParts, ", ")
-    if zoneValue > 0 then
-      ns.Print(string.format("Loot: %s \226\128\148 %s  |cffaaaaaa(Session: %s)|r",
-        itemsText, FormatMoney(zoneValue, true), FormatMoney(sessionVal, true)))
-    elseif sessionVal > 0 then
-      ns.Print(string.format("Loot: %s  |cffaaaaaa(Session: %s)|r",
-        itemsText, FormatMoney(sessionVal, true)))
+  end
+  if #SELF_LOOT_PATTERNS == 0 then
+    SELF_LOOT_PATTERNS[1] = "^You receive loot: (.+)%.?$"
+  end
+end
+
+local function IsSelfLootMessage(msg)
+  if type(msg) ~= "string" then return false end
+  if issecretvalue and issecretvalue(msg) then return false end
+  if #SELF_LOOT_PATTERNS == 0 then BuildSelfLootPatterns() end
+  for i = 1, #SELF_LOOT_PATTERNS do
+    if msg:find(SELF_LOOT_PATTERNS[i]) then return true end
+  end
+  return false
+end
+
+local function FlushChatLoot()
+  chatLootScheduled = false
+  if #pendingChatLoot == 0 then return end
+  if lootPrintedForCast or not (ns.db and ns.db.chatLootValue and ns.Print) then
+    wipe(pendingChatLoot)
+    return
+  end
+  local parts, nodeTotal = {}, 0
+  local recordToSession = session and not lootCountedForCast
+  for i = 1, #pendingChatLoot do
+    local e = pendingChatLoot[i]
+    parts[i] = e.qty > 1 and (e.link .. "x" .. e.qty) or e.link
+    nodeTotal = nodeTotal + e.value
+    if recordToSession then
+      local item = session.loot[e.id]
+      if not item then
+        item = { count = 0 }
+        session.loot[e.id] = item
+      end
+      item.count = item.count + e.qty
+      if not item.name then
+        local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        if getInfo then
+          local ok, n, _, q, _, _, _, _, _, _, ic = pcall(getInfo, e.id)
+          if ok and n then
+            item.name = n
+            item.quality = tonumber(q) or item.quality
+            item.icon = ic or item.icon
+          end
+        end
+        item.name = item.name or e.link:match("%[(.-)%]")
+      end
+    end
+  end
+  wipe(pendingChatLoot)
+  if recordToSession then
+    lootCountedForCast = true
+    if nodeTotal > 0 then
+      local z = EnsureZone(CurrentZoneName())
+      z.value = (z.value or 0) + nodeTotal
+    end
+    lootVersion = lootVersion + 1
+    Refresh()
+  end
+  PrintChatLootSummary(parts, nodeTotal)
+  ns.lastGatherCastTime = nil
+end
+
+local function OnChatLoot(msg)
+  if not (ns.db and ns.db.chatLootValue) then return end
+  if lootPrintedForCast then return end
+  local recent = ns.lastGatherCastTime and (GetTime() - ns.lastGatherCastTime) <= 10
+  if not recent then return end
+  if not IsSelfLootMessage(msg) then return end
+  local link = msg:match("(|c%x+|Hitem:%d+:.-|h%[.-%]|h|r)") or msg:match("(|Hitem:%d+:.-|h%[.-%]|h)")
+  if not link then return end
+  local id = tonumber(link:match("item:(%d+)"))
+  if not id then return end
+  local qty = tonumber(msg:match("|h|r%s*[xX\195\151](%d+)") or msg:match("|h%s*[xX\195\151](%d+)")) or 1
+  local unitPrice = ItemPrice(id) or 0
+  pendingChatLoot[#pendingChatLoot + 1] = { link = link, id = id, qty = qty, value = unitPrice * qty }
+  if not chatLootScheduled then
+    chatLootScheduled = true
+    if C_Timer and C_Timer.After then
+      C_Timer.After(0.25, FlushChatLoot)
+    else
+      FlushChatLoot()
     end
   end
 end
@@ -627,11 +760,13 @@ events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("LOOT_READY")
 events:RegisterEvent("LOOT_OPENED")
 events:RegisterEvent("LOOT_CLOSED")
+events:RegisterEvent("CHAT_MSG_LOOT")
 if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_CHANNEL_START", "player") then
   events:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 end
-events:SetScript("OnEvent", function(_, event, arg1)
+events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "PLAYER_LOGIN" then
+    BuildSelfLootPatterns()
     ns.db.session = ns.db.session or NewSession()
     session = ns.db.session
     session.elapsed = session.elapsed or 0
@@ -648,8 +783,20 @@ events:SetScript("OnEvent", function(_, event, arg1)
     runningSince = nil
   elseif event == "LOOT_CLOSED" then
     fishingLootDone = false
+    if lootPrintedForCast then ns.lastGatherCastTime = nil end
   elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
-    if arg1 == "player" then fishingLootDone = false end
+    if arg1 == "player" then
+      fishingLootDone = false
+      local fishName = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(7620))
+        or (GetSpellInfo and GetSpellInfo(7620)) or "Fishing"
+      local castName = arg3 and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(arg3))
+        or (GetSpellInfo and GetSpellInfo(arg3)))
+      if not arg3 or castName == fishName then
+        ns.OnGatherStarted("fish")
+      end
+    end
+  elseif event == "CHAT_MSG_LOOT" then
+    pcall(OnChatLoot, arg1)
   elseif (event == "LOOT_READY" or event == "LOOT_OPENED") and session and not fishingLootDone then
     local ok, fishing = pcall(ReadIsFishingLoot)
     if ok and fishing then
@@ -662,7 +809,10 @@ events:SetScript("OnEvent", function(_, event, arg1)
         local z = EnsureZone(CurrentZoneName())
         z.catches = z.catches + 1
         runningSince = runningSince or lastActivity
+        ns.OnGatherStarted("fish")
         CountLoot()
+      else
+        ns.OnGatherStarted("fish")
       end
     end
   end
