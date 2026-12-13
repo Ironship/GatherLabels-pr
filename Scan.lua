@@ -94,15 +94,22 @@ local function ReadNames(out)
   end
   if type(data) ~= "table" or type(data.lines) ~= "table" then return false end
   for _, line in ipairs(data.lines) do
+    -- 1.15.4: test for a secret value before anything else touches it
+    -- (comparing a secret value is an error).
     local text = line.leftText
-    if text == nil and type(line.args) == "table" then
-      for _, arg in ipairs(line.args) do
-        if arg.field == "leftText" then text = arg.stringVal end
-      end
-    end
     if IsSecret(text) then
       secretBlocked = true
       return true
+    end
+    if type(text) ~= "string" and type(line.args) == "table" then
+      for _, arg in ipairs(line.args) do
+        local field = arg.field
+        if IsSecret(field) or IsSecret(arg.stringVal) then
+          secretBlocked = true
+          return true
+        end
+        if field == "leftText" then text = arg.stringVal end
+      end
     end
     if type(text) == "string" then
       local carried -- a colour code runs on into the next part until its |r
@@ -213,22 +220,55 @@ end
 
 local saved
 
-local function SlideUnderMouse()
-  saved = { alpha = Minimap:GetAlpha(), points = {} }
-  for i = 1, Minimap:GetNumPoints() do saved.points[i] = { Minimap:GetPoint(i) } end
-  local x, y = GetCursorPosition()
-  local scale = Minimap:GetEffectiveScale()
-  Minimap:SetAlpha(0)
-  Minimap:ClearAllPoints()
-  Minimap:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+-- 1.15.4: the game's minimap is only ever moved out of combat, never while
+-- Edit Mode is open, and every move is undone even if something fails.
+local function CanMoveMinimap()
+  if InCombatLockdown and InCombatLockdown() then return false end
+  if EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive then
+    local ok, active = pcall(EditModeManagerFrame.IsEditModeActive, EditModeManagerFrame)
+    if not ok or active then return false end
+  end
+  if Minimap.IsProtected then
+    local ok, protected = pcall(Minimap.IsProtected, Minimap)
+    if not ok or protected then return false end
+  end
+  return true
 end
 
 local function PutBack()
   if not saved then return end
-  Minimap:ClearAllPoints()
-  for _, p in ipairs(saved.points) do Minimap:SetPoint(unpack(p)) end
-  Minimap:SetAlpha(saved.alpha)
+  local back = saved
   saved = nil
+  pcall(function()
+    Minimap:ClearAllPoints()
+    for _, p in ipairs(back.points) do Minimap:SetPoint(unpack(p)) end
+  end)
+  pcall(Minimap.SetAlpha, Minimap, back.alpha or 1)
+end
+
+-- Returns true when the minimap was slid under the mouse.
+local function SlideUnderMouse()
+  if saved then PutBack() end
+  if not CanMoveMinimap() then return false end
+  local okRead, points, alpha = pcall(function()
+    local list = {}
+    for i = 1, Minimap:GetNumPoints() do list[i] = { Minimap:GetPoint(i) } end
+    return list, Minimap:GetAlpha()
+  end)
+  if not okRead or #points == 0 then return false end
+  saved = { alpha = alpha, points = points }
+  local ok = pcall(function()
+    local x, y = GetCursorPosition()
+    local scale = Minimap:GetEffectiveScale()
+    Minimap:SetAlpha(0)
+    Minimap:ClearAllPoints()
+    Minimap:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+  end)
+  if not ok then
+    PutBack()
+    return false
+  end
+  return true
 end
 
 ---------------------------------------------------------------------------
@@ -422,13 +462,13 @@ local function Step(elapsed)
     sweep = sweepState
     if sweep.move then
       if IsMouselooking and IsMouselooking() then sweep = nil; rest = REST; return end
-      SlideUnderMouse()
+      if not SlideUnderMouse() then sweep = nil; rest = REST; return end
       return -- the game notices the minimap under the mouse next frame
     end
   end
   if sweep.needSlide then
     sweep.needSlide = false
-    SlideUnderMouse()
+    if not SlideUnderMouse() then Abort() end
     return
   end
   local ctx = Context()
@@ -459,8 +499,10 @@ local function Step(elapsed)
   end
 end
 
+-- 1.15.4: an error in a scan never leaves the minimap moved or see-through.
 local function OnUpdate(_, elapsed)
-  Step(elapsed)
+  local ok = pcall(Step, elapsed)
+  if not ok then Abort() end
 end
 
 function ns.SyncScanner()
@@ -549,11 +591,20 @@ function ns.ScanTest()
     ns.Print(string.format("%s: the minimap named something at %d points%s", label, rawCount,
       raw and (', first: "' .. raw:gsub("|", "||") .. '"') or " (none: the game gave no names)."))
   end
-  Run("direct")
-  SlideUnderMouse()
+  if InCombatLockdown() then
+    ns.Print("Scan test waits until you're out of combat.")
+    return
+  end
+  local okDirect, errDirect = pcall(Run, "direct")
+  if not okDirect then ns.Print("direct: stopped (" .. tostring(errDirect) .. ").") end
+  if not SlideUnderMouse() then
+    ns.Print("move: skipped (the minimap can't be moved right now: combat or Edit Mode).")
+    return
+  end
   C_Timer.After(0, function()
-    Run("move")
+    local okMove, errMove = pcall(Run, "move")
     PutBack()
+    if not okMove then ns.Print("move: stopped (" .. tostring(errMove) .. ").") end
     ns.Print("Current mode: " .. (ns.db.scanMode == "move" and "move" or "direct")
       .. ". Change it with /glabels scanmode direct or /glabels scanmode move.")
   end)

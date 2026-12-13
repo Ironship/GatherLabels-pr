@@ -14,6 +14,51 @@ local lastSendTime = 0
 local recentSent = {}
 ns.syncReceived = 0
 
+-- 1.15.4: limits on what other players can send us.
+local PER_SENDER = 20        -- messages per sender ...
+local PER_WINDOW = 60        -- ... per this many seconds
+local SESSION_CAP = 1000     -- new shared spots accepted per session
+local STORE_CAP = 20000      -- no shared spots once this many are saved
+local senders = {}           -- sender -> { start, count }
+local storedCount            -- spots saved (all of them, recounted every minute)
+local storedAt = 0
+local redrawPending = false
+
+local function CountStored()
+  local n = 0
+  for _, cells in pairs(ns.db.spots or {}) do
+    for _, list in pairs(cells) do n = n + #list end
+  end
+  return n
+end
+
+local function AllowSender(sender, now)
+  local key = type(sender) == "string" and sender or "?"
+  local entry = senders[key]
+  if not entry or now - entry.start >= PER_WINDOW then
+    -- forget old senders so this table never grows without end
+    for k, e in pairs(senders) do
+      if now - e.start >= PER_WINDOW then senders[k] = nil end
+    end
+    entry = { start = now, count = 0 }
+    senders[key] = entry
+  end
+  entry.count = entry.count + 1
+  return entry.count <= PER_SENDER
+end
+
+-- One redraw for a burst of shared spots, not one per message.
+local function RedrawSoon()
+  if redrawPending then return end
+  redrawPending = true
+  local function Go()
+    redrawPending = false
+    if ns.OnSpotsChanged then ns.OnSpotsChanged() end
+    if ns.OnSettingsChanged then ns.OnSettingsChanged() end
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(2, Go) else Go() end
+end
+
 local function SendAddon(prefix, msg, channel)
   if C_ChatInfo and C_ChatInfo.SendAddonMessage then
     pcall(C_ChatInfo.SendAddonMessage, prefix, msg, channel)
@@ -60,22 +105,35 @@ local function HandleIncoming(msg, sender)
   if not (ns.db and ns.db.shareSpots) then return end
   if not (ns.Readable and ns.Readable(msg)) then return end
   if IsOwnSender(sender) then return end
+  if type(msg) ~= "string" or #msg > 255 then return end
+  local now = GetTime and GetTime() or 0
+  if not AllowSender(sender, now) then return end
+  if ns.syncReceived >= SESSION_CAP then return end
   local tag, cStr, xStr, yStr, code, caveStr, name = msg:match("^(%u)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|(.+)$")
   if tag ~= "S" then return end
   local continent, x, y = tonumber(cStr), tonumber(xStr), tonumber(yStr)
   local category = CODE_TO_CAT[code]
   if not continent or not x or not y or not category then return end
+  if not ns.ValidSpot(continent, x, y) then return end
+  if caveStr ~= "0" and caveStr ~= "1" then return end
   if #name == 0 or #name > 80 or name:find("[%c|;]") then return end
   local canon = ns.Canon and ns.Canon(name) or name
   if not ns.NODES[canon] and not ns.db.learned[canon] then
     -- Only accept known nodes or already learned names from peers.
     return
   end
+  if not storedCount or now - storedAt > 60 then
+    storedCount, storedAt = CountStored(), now
+  end
+  if storedCount >= STORE_CAP then return end
   local cave = (caveStr == "1") and true or nil
-  local _, isNew = ns.AddSighting(continent, x, y, canon, category, false, cave, true)
-  if isNew then
+  ns.bulkImport = true -- no redraw per spot (see RedrawSoon)
+  local ok, _, isNew = pcall(ns.AddSighting, continent, x, y, canon, category, false, cave, true)
+  ns.bulkImport = nil
+  if ok and isNew then
     ns.syncReceived = ns.syncReceived + 1
-    if ns.OnSettingsChanged then ns.OnSettingsChanged() end
+    storedCount = storedCount + 1
+    RedrawSoon()
   end
 end
 
@@ -158,7 +216,7 @@ function ns.ImportSpots(raw)
       local cStr, xStr, yStr, code, caveStr, nameList = entry:match("^([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),(.+)$")
       local continent, x, y = tonumber(cStr), tonumber(xStr), tonumber(yStr)
       local category = CODE_TO_CAT[code]
-      if continent and x and y and category and nameList then
+      if continent and x and y and category and nameList and ns.ValidSpot(continent, x, y) then
         local cave = (caveStr == "1") and true or nil
         local spotAdded = false
         for rawName in nameList:gmatch("[^|]+") do

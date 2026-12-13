@@ -169,6 +169,8 @@ end
 -- Name to show for a spot: the node seen there last, unless it's switched
 -- off, then the most recent one that is switched on.
 local function ShownName(spot)
+  -- 1.15.0: saved spots switched off: none shown anywhere.
+  if ns.db and ns.db.savedSpots == false then return nil end
   -- 1.13.0: you gathered it and it can't be back yet (Core ns.IsPicked).
   if spot.pk and ns.IsPicked(spot) then return nil end
   if spot.last and spot.n[spot.last] and ns.IsDrawn(spot.last) then return spot.last end

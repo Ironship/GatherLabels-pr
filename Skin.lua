@@ -367,8 +367,8 @@ function S.Header(parent, text, x, y, width)
 
   -- Drawn on the parent itself, under the heading's words.
   local fill = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
-  fill:SetPoint("TOPLEFT", h, "TOPLEFT", -6, 4)
-  fill:SetPoint("BOTTOMRIGHT", rule, "RIGHT", 0, -math.floor((h:GetStringHeight() or 12) / 2 + 0.5) - 4)
+  fill:SetPoint("TOPLEFT", h, "TOPLEFT", -6, 3)
+  fill:SetPoint("BOTTOMRIGHT", rule, "RIGHT", 0, -math.floor((h:GetStringHeight() or 12) / 2 + 0.5) - 2)
   fill:SetColorTexture(1, 1, 1, 1)
   if CreateColor and fill.SetGradient then
     fill:SetGradient("VERTICAL", CreateColor(S.BAR[1] * 0.7, S.BAR[2] * 0.7, S.BAR[3] * 0.7, 0.9),
@@ -411,9 +411,54 @@ function S.Button(parent, text, width, tipTitle, tip)
   return b
 end
 
+-- A flat tab for switching pages inside a panel (red S.Button stays for
+-- real actions). b:SetSelected(on) shows which page is open.
+function S.FlatTab(parent, text, width, tipTitle, tip)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(width or 80, 20)
+  local bg = b:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(1, 1, 1, 0)
+  local line = b:CreateTexture(nil, "ARTWORK")
+  line:SetPoint("BOTTOMLEFT")
+  line:SetPoint("BOTTOMRIGHT")
+  line:SetHeight(2)
+  line:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 1)
+  line:Hide()
+  local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  fs:SetPoint("CENTER", 0, 1)
+  fs:SetText(text or "")
+  b.label, b.bg, b.line = fs, bg, line
+  function b:SetText(t) fs:SetText(t or "") end
+  function b:GetText() return fs:GetText() end
+  local function Paint(self)
+    if self.selected then
+      bg:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.12)
+      line:Show()
+      fs:SetTextColor(1, 1, 1, 1)
+    else
+      bg:SetColorTexture(1, 1, 1, self.hover and 0.06 or 0)
+      line:Hide()
+      fs:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.8)
+    end
+  end
+  function b:SetSelected(on)
+    self.selected = on and true or false
+    Paint(self)
+  end
+  b:SetScript("OnEnter", function(self) self.hover = true; Paint(self) end)
+  b:SetScript("OnLeave", function(self) self.hover = false; Paint(self) end)
+  Tip(b, tipTitle, tip)
+  b:SetScript("PostClick", function() Sound("IG_CHARACTER_INFO_TAB") end) -- callers keep OnClick
+  Paint(b)
+  return b
+end
+
 -- A tick with its label, an optional line of help under it, and a tooltip.
 -- c.height tells a stack how much room it takes.
-function S.Check(parent, text, help, onClick, tip)
+-- helpWidth (optional): wrap the help line to this width; the tick then
+-- grows to fit it. c:SetHelp(text) changes the help and re-measures.
+function S.Check(parent, text, help, onClick, tip, helpWidth)
   local c = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
   c:SetSize(24, 24)
   if c.Text then c.Text:SetText("") end
@@ -425,7 +470,26 @@ function S.Check(parent, text, help, onClick, tip)
   if help then
     c.help = S.Help(c, help)
     c.help:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -2)
-    c.height = 40
+    if helpWidth then
+      c.help:SetWidth(helpWidth)
+      c.help:SetWordWrap(true)
+      c.help:SetJustifyH("LEFT")
+      local hh = math.ceil(c.help:GetStringHeight() or 12)
+      c.help:SetHeight(hh) -- grows down from the label, never up into it
+      c.height = 26 + hh + 2
+    else
+      c.height = 40
+    end
+  end
+  function c:SetHelp(t)
+    if not self.help then return end
+    self.help:SetText(t or "")
+    if helpWidth then
+      self.help:SetHeight(0) -- measure the new text freely
+      local hh = math.ceil(self.help:GetStringHeight() or 12)
+      self.help:SetHeight(hh)
+      self.height = 26 + hh + 2
+    end
   end
   Tip(c, tip and text, tip)
   c:SetScript("OnClick", function(self)

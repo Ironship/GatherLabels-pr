@@ -111,6 +111,7 @@ function ns.SetTarget(x, y, name, cave, isRoute, mapID)
   arrow.name:SetText(name)
   arrow.info:SetText("")
   arrow.lastText = nil
+  arrow.textAt = nil
   wait = 0
   arrow:Show()
   if ns.MarkInWorld then
@@ -715,6 +716,7 @@ driver:SetScript("OnUpdate", function(_, elapsed)
   if not continent or continent ~= target.continent or not facing then
     arrow.pointer:SetAlpha(0.3)
     arrow.lastText = nil
+    arrow.textAt = nil
     arrow.info:SetText("No direction here")
     return
   end
@@ -736,6 +738,10 @@ driver:SetScript("OnUpdate", function(_, elapsed)
   arrow.pointer:SetAlpha(1)
   -- Bearing like GetPlayerFacing: 0 is north, turning towards west.
   arrow.pointer:SetRotation(math.atan2(west, north) - facing)
+  -- 1.15.4: the words under the arrow only change about 4 times a second.
+  local now = GetTime()
+  if arrow.textAt and now - arrow.textAt < 0.25 then return end
+  arrow.textAt = now
   local text = string.format("%d yards", dist)
   -- Forever: the minimap says whether the node is above or below you.
   local live = ns.liveContinent == continent and ns.liveDots

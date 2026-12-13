@@ -1,5 +1,7 @@
 local ADDON_NAME, ns = ...
 
+local function IsSecretValue(v) return issecretvalue and issecretvalue(v) or false end
+
 -- The game draws herbs and ore on the minimap as plain dots and doesn't tell
 -- addons where those dots are. So Gather Labels remembers each spot where a
 -- herb or ore node spawns, and draws that node's icon there (Pins.lua).
@@ -22,6 +24,7 @@ local DEFAULTS = {
   scanDetail = 2,     -- 1 lightest .. 3 most exact
   showSaved = false,  -- WoW Forever: also show saved spots with no dot now
   ringMode = false,   -- draw hollow rings on saved spots so tracking dots stay visible inside
+  savedSpots = true,  -- 1.15.0: save spots and show them (off: none saved, none shown; kept, not deleted)
   roundIcons = true,  -- 1.13.1: round node icons (minimap, world map, HUD)
   hidePicked = true,  -- 1.13.0: hide a saved spot after you gather it, until it can be back
   pickedMinutes = 10, -- 1.13.0: how long a picked spot stays hidden (2..60, /glabels picked N)
@@ -123,6 +126,14 @@ local function InitDB()
   Clamp("hudRange", 80, 300)
   Clamp("hudAlpha", 20, 100)
   Clamp("pickedMinutes", 2, 60)
+  -- 1.15.3: on WoW Forever the game no longer lets addons read the yellow
+  -- dots (build 70862), so a filled icon can sit right on top of a dot and
+  -- hide it. Switch saved spots to hollow rings once; the dot shows inside.
+  -- The setting can still be turned off again.
+  if not db.ringsSince1153 then
+    db.ringsSince1153 = true
+    if Minimap and Minimap.UpdateMouseoverAtPoint then db.ringMode = true end
+  end
   if type(db.shineRange) ~= "number" then db.shineRange = DEFAULTS.shineRange end
   db.shineRange = math.max(20, math.min(150, math.floor(db.shineRange + 0.5)))
   ns.db = db
@@ -517,13 +528,18 @@ function ns.PlayerWorldPos()
   local now = GetTime()
   if now == posTime then return posContinent, posX, posY end
   posTime, posContinent, posX, posY = now, nil, nil, nil
-  local mapID = C_Map.GetBestMapForUnit("player")
-  if not mapID then return end
-  local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-  if not pos then return end
-  local continent, world = C_Map.GetWorldPosFromMapPos(mapID, pos)
-  if not continent or not world then return end
-  local x, y = world:GetXY()
+  -- 1.16.0: every step can hand back a secret value on a restricted client;
+  -- a secret anywhere reads as no position, and no call is left unprotected.
+  local okMap, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+  if not okMap or IsSecretValue(mapID) or not mapID then return end
+  local okPos, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+  if not okPos or IsSecretValue(pos) or not pos then return end
+  local okWorld, continent, world = pcall(C_Map.GetWorldPosFromMapPos, mapID, pos)
+  if not okWorld or IsSecretValue(continent) or IsSecretValue(world) or not continent or not world then return end
+  -- 1.15.4: a secret position (restricted client) reads as no position.
+  local okXY, x, y = pcall(world.GetXY, world)
+  if not okXY or IsSecretValue(continent) or IsSecretValue(x) or IsSecretValue(y) then return end
+  if not ns.ValidSpot(continent, x, y) then return end
   posContinent, posX, posY = continent, x, y
   return continent, x, y
 end
@@ -571,6 +587,19 @@ end
 -- Spots are bucketed in squares of CELL yards so drawing only looks at the
 -- few squares around you.
 ns.CELL = 500
+
+-- 1.15.4: world positions must be real, finite numbers in a sane range
+-- (game coordinates are a few tens of thousands of yards at most), and the
+-- continent a whole number. Anything else (shared spots, imports) is dropped.
+local MAX_COORD = 1000000
+function ns.ValidSpot(continent, x, y)
+  if type(continent) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return false end
+  if IsSecretValue(continent) or IsSecretValue(x) or IsSecretValue(y) then return false end
+  if continent ~= continent or continent < 0 or continent > 100000 or continent % 1 ~= 0 then return false end
+  if x ~= x or y ~= y then return false end -- NaN
+  if x > MAX_COORD or x < -MAX_COORD or y > MAX_COORD or y < -MAX_COORD then return false end -- also inf
+  return true
+end
 local MERGE = 15 -- sightings this close (same category) are the same spot
 
 function ns.CellKey(x, y)
@@ -609,6 +638,9 @@ end
 -- cave: true/false when known (indoors: a cave or building), nil if not.
 local function AddSighting(continent, x, y, name, category, exact, cave, fromSync)
   local db = ns.db
+  -- 1.15.0: saved spots switched off: learn nothing new.
+  if db.savedSpots == false then return nil, false end
+  if not ns.ValidSpot(continent, x, y) or type(name) ~= "string" then return nil, false end
   db.spots[continent] = db.spots[continent] or {}
   local cells = db.spots[continent]
   local spot, key, index = FindSpot(cells, x, y, category)
@@ -938,7 +970,15 @@ local function GatherCategory(name)
 end
 
 local function FindInteractedNode()
-  if GameTooltip and GameTooltip:IsShown() and GameTooltip:GetOwner() ~= Minimap and not GameTooltip:GetUnit() then
+  -- 1.15.4: GetUnit can hand back a secret value; only a plain nil means
+  -- "no unit" (anything else, or an error, counts as a unit).
+  local noUnit = false
+  if GameTooltip and GameTooltip.GetUnit then
+    local okUnit, unitName, unitToken = pcall(GameTooltip.GetUnit, GameTooltip)
+    noUnit = okUnit and not IsSecretValue(unitName) and not IsSecretValue(unitToken)
+      and unitName == nil and unitToken == nil
+  end
+  if noUnit and GameTooltip:IsShown() and GameTooltip:GetOwner() ~= Minimap then
     local ok, text = pcall(ReadLeft1Text)
     if ok and Readable(text) then
       local name = ns.Canon(Clean(text))
@@ -1145,6 +1185,13 @@ function ns.Set(key, value)
   if (key == "autoShine" or key == "worldMark" or key == "shineRange" or key == "hideAbove" or key == "hideGrey") and ns.ShineChanged then ns.ShineChanged() end
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
   if (key:find("^glow") or key == "showValue") and ns.GlowChanged then ns.GlowChanged(key) end
+  if key == "savedSpots" and ns.OnSpotsChanged then ns.OnSpotsChanged() end
+  if key == "savedSpots" and not value then
+    -- Nothing saved is shown: no route, no arrow, no map pin on a saved spot.
+    if ns.RouteActive and ns.RouteActive() and ns.StopRoute then ns.StopRoute() end
+    if ns.ClearTarget then ns.ClearTarget() end
+    if ns.UnmarkInWorld then ns.UnmarkInWorld() end
+  end
   if key == "roundIcons" and ns.RefreshMap then ns.RefreshMap() end
   if key == "roundIcons" and ns.RefreshHud then ns.RefreshHud() end
   if (key == "hidePicked" or key == "pickedMinutes") and ns.OnSpotsChanged then ns.OnSpotsChanged() end
@@ -1306,6 +1353,9 @@ SlashCmdList.GATHERLABELS = function(msg)
       ns.Set("hidePicked", not ns.db.hidePicked)
       ns.Print("Hide picked nodes " .. (ns.db.hidePicked and ("on (" .. ns.db.pickedMinutes .. " minutes)") or "off") .. ".")
     end
+  elseif msg == "spots" then
+    ns.Set("savedSpots", ns.db.savedSpots == false)
+    ns.Print("Saved spots " .. (ns.db.savedSpots ~= false and "on." or "off (kept, not deleted)."))
   elseif msg == "help" then
     ns.Print("/glabels opens Settings. /glabels on|off shows or hides the icons. "
       .. "/glabels minimap shows or hides the minimap button. "

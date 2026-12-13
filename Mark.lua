@@ -16,6 +16,7 @@ local want -- { continent, x, y, user, alwaysPin, mapID } the spot to mark/spark
 local poke = false -- a new marker: check the sparkle on the next frame
 local placing = false -- true while we are updating/clearing the waypoint ourselves
 local inSparkleRange = false -- true while player is within shineRange of `want`
+local dismissed -- 1.15.2: { continent, x, y } of a node whose pin you took down yourself
 
 -- 1.8.0: like Quest Glint, the sparkle (and the game's marker under it) only
 -- shows when you are near the node, so it isn't in your face from across
@@ -47,6 +48,7 @@ local function Clear()
   pcall(ClearCurrentWaypoint)
   placing = false
   mine = nil
+  if ns.db then ns.db.ourPin = nil end
 end
 
 -- Put the game's marker on the wanted spot.
@@ -78,6 +80,9 @@ local function Place()
     else
       mine = { mapID = mapID, x = mx, y = my }
     end
+    -- 1.15.1: remembered across /reload and logout, so a pin we left
+    -- behind can be taken down next time (the game keeps map pins).
+    ns.db.ourPin = { mapID = mine.mapID, x = mine.x, y = mine.y }
     poke = true -- show it straight away
   end)
   placing = false
@@ -291,6 +296,33 @@ local function CheckNavVisible()
     and not C_Navigation.WasClampedToScreen()
 end
 
+-- 1.15.1: on entering the world, take down a map pin Gather Labels left
+-- behind before a /reload or logout, unless something still wants it
+-- (a node you clicked or a route re-places its own).
+local leftover = CreateFrame("Frame")
+leftover:RegisterEvent("PLAYER_ENTERING_WORLD")
+leftover:SetScript("OnEvent", function(self)
+  self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+  local old = ns.db and ns.db.ourPin
+  if not old or want then return end
+  ns.db.ourPin = nil
+  pcall(function()
+    if not C_Map.HasUserWaypoint() then return end
+    local point = C_Map.GetUserWaypoint()
+    if not (point and point.uiMapID == old.mapID and point.position) then return end
+    local x, y = point.position:GetXY()
+    if math.abs(x - old.x) < 0.002 and math.abs(y - old.y) < 0.002 then
+      placing = true
+      if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+        C_SuperTrack.SetSuperTrackedUserWaypoint(false)
+      end
+      C_Map.ClearUserWaypoint()
+      placing = false
+    end
+  end)
+  placing = false
+end)
+
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("NAVIGATION_FRAME_CREATED")
 watch:RegisterEvent("NAVIGATION_FRAME_DESTROYED")
@@ -307,8 +339,21 @@ watch:SetScript("OnEvent", function(_, event)
     local ok, still = pcall(IsStillMineWaypoint)
     if ok and not still then
       mine = nil
-      -- Leave their pin alone; ours comes back once theirs is gone.
-      if want then want.user = false end
+      if not C_Map.HasUserWaypoint() then
+        -- 1.15.2: you took our pin down: it stays down. The nearest-node
+        -- sparkle skips that node; a clicked node's arrow goes away too.
+        if auto then dismissed = { continent = auto.continent, x = auto.x, y = auto.y } end
+        auto = nil
+        want = nil
+        inSparkleRange = false
+        if ns.db then ns.db.ourPin = nil end
+        if ns.TargetName and ns.TargetName() and not (ns.RouteActive and ns.RouteActive()) and ns.ClearTarget then
+          ns.ClearTarget()
+        end
+      elseif want then
+        -- Leave their pin alone; ours comes back once theirs is gone.
+        want.user = false
+      end
     end
   end
 end)
@@ -501,10 +546,15 @@ local function UpdateAuto()
     continent, px, py, range, scans, minimapRadius, poolGlow, hasLive
   local best, bestDist, current
   for _, node in ipairs(Nearby(continent, px, py)) do
+    if dismissed and dismissed.continent == continent
+        and (node.x - dismissed.x) ^ 2 + (node.y - dismissed.y) ^ 2 < 225 then
+      -- you took this one's pin down
+    else
     local d = (node.x - px) ^ 2 + (node.y - py) ^ 2
     if not bestDist or d < bestDist then best, bestDist = node, d end
     if auto and auto.continent == continent and (node.x - auto.x) ^ 2 + (node.y - auto.y) ^ 2 < 225 then
       current = node
+    end
     end
   end
   if not best then StopAuto() return end

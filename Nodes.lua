@@ -11,6 +11,9 @@ local _, ns = ...
 -- WoW Forever additions below are gated by ns.IS_FOREVER.
 
 local function IsForeverClient()
+  -- 1.15.4: the game's own project id first (WOW_PROJECT_CAMELOT exists only
+  -- on Forever); the build number only if that constant is missing.
+  if WOW_PROJECT_CAMELOT ~= nil then return WOW_PROJECT_ID == WOW_PROJECT_CAMELOT end
   if not GetBuildInfo then return false end
   local ok, version, _, _, toc = pcall(GetBuildInfo)
   if not ok then return false end

@@ -7,7 +7,7 @@ local frame
 
 -- Scrollable list of node names, each with a tick, its icon and how many
 -- spots are saved for it.
-local ROWS, ROW_HEIGHT = 14, 24
+local ROWS, ROW_HEIGHT = 18, 24
 
 local function NodeList(parent, category, width)
   local box = S.Box(parent)
@@ -134,8 +134,8 @@ end
 local TABS = {
   { label = "Settings" },
   { label = "Herbs & Ore", "herb", "ore" },
-  { label = "Fish & Treasure", "fish", "treasure" },
-  { label = "This Zone", zone = true },
+  { label = "Fish & Chests", "fish", "treasure" },
+  { label = "Zone", zone = true },
   { label = "Glow", glow = true },
   { label = "Map", map = true },
   { label = "HUD", hud = true },
@@ -162,7 +162,11 @@ local function BuildSettingsPage(page)
   page.savedCheck = S.Check(page, "Also show saved spots with no dot", nil,
     function(on) ns.Set("showSaved", on) end, "Spots you've found before show faded while nothing has spawned there.")
   page.ringModeCheck = S.Check(page, "Hollow rings for saved spots", nil,
-    function(on) ns.Set("ringMode", on) end, "Draws hollow rings instead of filled icons on saved spots so live yellow tracking dots stay visible inside.")
+    function(on) ns.Set("ringMode", on) end, "Draws hollow rings instead of filled icons on saved spots, so the game's yellow dot shows inside the ring when the node is really there. On by default on WoW Forever.")
+  page.savedSpotsCheck = S.Check(page, "Use saved spots", nil,
+    function(on) ns.Set("savedSpots", on) end,
+    "Off: no spots are saved and none are shown (minimap, world map, HUD, routes, sparkle). "
+    .. "Spots you already saved are kept, not deleted; tick it again to bring them back. Forget all spots deletes them.")
   page.roundCheck = S.Check(page, "Round icons", nil,
     function(on) ns.Set("roundIcons", on) end, "Node icons are round instead of square, on the minimap, world map and HUD.")
   page.pickedCheck = S.Check(page, "Hide nodes I just picked", nil,
@@ -185,7 +189,7 @@ local function BuildSettingsPage(page)
   page.hideAboveCheck:SetShown(ns.SkillApplies())
   page.hideGreyCheck:SetShown(ns.SkillApplies())
   local y = S.Stack({ page.enabledCheck, page.labelsCheck, page.shortCheck, page.hoverCheck, page.scanCheck,
-    page.disableScanCheck, page.savedCheck, page.ringModeCheck, page.roundCheck, page.pickedCheck, page.hideAboveCheck, page.hideGreyCheck, page.minimapCheck }, 0, -20)
+    page.disableScanCheck, page.savedCheck, page.savedSpotsCheck, page.ringModeCheck, page.roundCheck, page.pickedCheck, page.hideAboveCheck, page.hideGreyCheck, page.minimapCheck }, 0, -20)
 
   y = y - 6
   S.Header(page, "While gathering", 0, y, W)
@@ -346,11 +350,26 @@ local function BuildGlowPage(page)
       ns.GlowPreview(page.previewKind)
     end)
     b.key = key
+    -- 1px gold edge, shown on the chosen style
+    b.edge = {}
+    for e = 1, 4 do
+      local t = b:CreateTexture(nil, "OVERLAY")
+      t:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 1)
+      b.edge[e] = t
+    end
+    b.edge[1]:SetPoint("TOPLEFT"); b.edge[1]:SetPoint("TOPRIGHT"); b.edge[1]:SetHeight(1)
+    b.edge[2]:SetPoint("BOTTOMLEFT"); b.edge[2]:SetPoint("BOTTOMRIGHT"); b.edge[2]:SetHeight(1)
+    b.edge[3]:SetPoint("TOPLEFT"); b.edge[3]:SetPoint("BOTTOMLEFT"); b.edge[3]:SetWidth(1)
+    b.edge[4]:SetPoint("TOPRIGHT"); b.edge[4]:SetPoint("BOTTOMRIGHT"); b.edge[4]:SetWidth(1)
+    b:HookScript("OnEnter", function(self) self:SetAlpha(1) end)
+    b:HookScript("OnLeave", function(self) self:SetAlpha(self.chosen and 1 or 0.7) end)
     page.styles[i] = b
   end
 
   local styleRows = math.ceil(#ns.GLOW_STYLES / 2)
-  local sy = -24 - styleRows * 26 - 26
+  page.chosen = S.Help(page, "", RW)
+  page.chosen:SetPoint("TOPLEFT", x + 2, -24 - styleRows * 26 - 2)
+  local sy = -24 - styleRows * 26 - 48
 
   page.size = S.Slider(page, "Size", RW - 12, 50, 200, 10,
     function(v) return v .. "%" end,
@@ -424,11 +443,14 @@ local function BuildListPage(page, def)
     local label
     for _, c in ipairs(ns.CATEGORIES) do if c.key == key then label = c.label end end
     local x = (col - 1) * (width + 18)
-    S.Header(page, label, x, -36, width - 132)
-    local none = S.Button(page, "None", 60)
-    none:SetPoint("TOPLEFT", x + width - 60, -32)
+    -- full-width band; None / All sit inside it at the right end
+    local head = S.Header(page, label, x + 6, -36, width - 6)
+    local none = S.Button(page, "None", 56)
+    none:SetHeight(16)
+    none:SetPoint("RIGHT", head.rule, "RIGHT", -4, 0)
     none:SetScript("OnClick", function() ns.SetCategoryShown(key, false) end)
-    local all = S.Button(page, "All", 60)
+    local all = S.Button(page, "All", 56)
+    all:SetHeight(16)
     all:SetPoint("RIGHT", none, "LEFT", -4, 0)
     all:SetScript("OnClick", function() ns.SetCategoryShown(key, true) end)
     local list = NodeList(page, key, width)
@@ -745,14 +767,15 @@ local function BuildZonePage(page)
   page.prevBtn:SetScript("OnClick", function() StepZone(-1) end)
 
   S.Header(page, "Herbs", 0, -52, W)
-  page.herbsBox = ZoneScrollList(page, 0, -74, W, 6)
+  page.herbsBox = ZoneScrollList(page, 0, -74, W, 8)
 
-  S.Header(page, "Ore", 0, -254, W)
-  page.oresBox = ZoneScrollList(page, 0, -276, W, 6)
+  -- 8 rows each: both lists reach down to the footer with room to spare
+  S.Header(page, "Ore", 0, -300, W)
+  page.oresBox = ZoneScrollList(page, 0, -322, W, 8)
 
   local RX = W + 18
   S.Header(page, "Fishing", RX, -52, W)
-  page.fishBox = ZoneScrollList(page, RX, -74, W, 15)
+  page.fishBox = ZoneScrollList(page, RX, -74, W, 19)
 
   function page:Refresh()
     local curMap = (ns.ZoneMap and ns.ZoneMap()) or (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
@@ -863,7 +886,7 @@ end
 
 local function Build()
   frame = S.Window({ name = "GatherLabelsFrame", title = "Gather Labels",
-    icon = "Interface\\Icons\\INV_Misc_Flower_02", width = 640, height = 662 })
+    icon = "Interface\\Icons\\INV_Misc_Flower_02", width = 640, height = 688 })
   frame:SetScript("OnShow", function() SelectTab(frame.tab or 1) end)
   frame:HookScript("OnHide", function()
     if forgetConfirm then forgetConfirm:Hide() end
@@ -963,6 +986,7 @@ function ns.OnSettingsChanged()
   page.ringModeCheck:SetChecked(db.ringMode)
   page.pickedCheck:SetChecked(db.hidePicked)
   page.roundCheck:SetChecked(db.roundIcons)
+  page.savedSpotsCheck:SetChecked(db.savedSpots ~= false)
   page.hideAboveCheck:SetChecked(db.hideAbove)
   page.hideGreyCheck:SetChecked(db.hideGrey)
   page.markCheck:SetChecked(db.worldMark)
@@ -1031,6 +1055,10 @@ function ns.OnSettingsChanged()
     for _, b in ipairs(g.styles) do
       local on = b.key == db.glowStyle
       if on then b:LockHighlight() else b:UnlockHighlight() end
+      b.chosen = on
+      b:SetAlpha(on and 1 or 0.7)
+      for e = 1, 4 do b.edge[e]:SetShown(on) end
+      if on then g.chosen:SetText("Chosen: |cffffd100" .. (b:GetText() or "") .. "|r") end
       local text = b.GetFontString and b:GetFontString()
       if text then
         if on then text:SetTextColor(1, 0.82, 0) else text:SetTextColor(0.85, 0.85, 0.85) end

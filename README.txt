@@ -17,15 +17,15 @@ hour and gold per hour. Hover any icon to see the skill it needs.
 HOW IT WORKS
 ------------
 
-WoW Forever (and Retail from patch 12.1.7): no hovering at all. The game lets addons ask what is at any
-point of the minimap, so Gather Labels checks spots all over the minimap
-a few times a second and puts an icon on every herb and ore dot it finds.
-Find Herbs or Find Minerals must be on. It only sees as far as your
-minimap, so zoom out to see farther. It pauses during combat.
+Gather Labels learns where nodes spawn and draws their icons there, as
+described below. This works on every game version.
 
-Every other game version (Classic Era, Hardcore, Anniversary, Retail
-before 12.1.7 and so on) doesn't let addons do that, so there Gather Labels learns spots
-instead, as described below. WoW Forever saves spots this way too.
+Some game builds let addons ask what is at a point of the minimap, and
+there Gather Labels can also read the dots by itself (Find Herbs or Find
+Minerals must be on, and it pauses during combat). Recent WoW Forever and
+Retail builds no longer allow this, so the scanner stays quiet there and
+saved spots do the work. /glabels scantest tells you whether your build
+can do it.
 
 
 The game doesn't tell addons where the tracking dots are or what they are.
@@ -249,11 +249,11 @@ your minimap stays where it is.
 SEARCH, PRESETS AND SPOT HISTORY
 --------------------------------
 
-The Herbs and Ore and Fishing and Treasure tabs have a filter box, and
+The Herbs & Ore and Fish & Chests tabs have a filter box, and
 one-click presets: "My Profs" (only the gathering professions you have),
 "Skill-ups" (only nodes that still give skill points) and "Valuable" (the
 most valuable nodes). Presets change your ticks, so use All to go back.
-The This Zone tab has a search box too; press Enter to jump to a zone.
+The Zone tab has a search box too; press Enter to jump to a zone.
 Hover a saved spot to see how often you gathered it, when you last did,
 and what it gave you.
 
@@ -276,14 +276,13 @@ One download works on every version: WoW Forever, Retail, Classic Era
 of Pandaria Classic.
 
 What works where:
-  - WoW Forever: everything. Dots are read straight off the minimap with no
-    hovering, and skill levels are shown.
+  - WoW Forever: everything, and skill levels are shown. Current builds
+    don't let addons read the minimap dots by themselves, so spots are
+    learned by hovering a dot once or gathering the node.
   - Retail: everything except skill levels (Retail has a separate skill
-    for each expansion and most nodes need none). Retail patch 12.1.7 adds
-    what's needed to read the minimap by itself, so from that patch the
-    dots are read with no hovering there too. Before it, hover a dot once,
-    or gather the node, and its icon stays on the minimap for good.
-  - Classic versions: everything except reading the minimap by itself.
+    for each expansion and most nodes need none). Spots are learned the
+    same way.
+  - Classic versions: everything; spots are learned the same way.
 
 The built-in list covers every Classic, Burning Crusade and Wrath herb and
 ore (in English), and on Retail the herbs and ores of every expansion from
@@ -352,9 +351,9 @@ SETTINGS
 
 Click the Gather Labels button on the edge of your minimap (the flower
 icon), or type /glabels. Every change is saved as soon as you click it.
-The window has three tabs at the bottom: Settings, Herbs and Ore, and
-Fishing and Treasure (tick or untick each node there). Hover a setting for
-a short explanation.
+The window has seven tabs at the bottom: Settings, Herbs & Ore, Fish &
+Chests (tick or untick each node there), Zone, Glow, Map and HUD.
+Hover a setting for a short explanation.
   Minimap button: left-click opens Settings, right-click turns the icons
   on or off, Shift-click turns the sparkle on the nearest node on or off,
   and you can drag it to move it around the minimap. On Retail,
@@ -367,6 +366,12 @@ a short explanation.
     (Peacebloom), SL (Silverleaf), Cu (Copper Vein) or Mith (Mithril
     Deposit), on the minimap and the world map. Hover for the full name.
   - Learn a spot when I hover its dot on the minimap: on by default.
+  - Hollow rings for saved spots: draws a ring instead of a filled icon,
+    so the game's yellow dot shows inside it when the node is really there
+    (on by default on WoW Forever).
+  - Use saved spots: on by default. Off: nothing is saved or shown
+    (minimap, world map, HUD, routes, sparkle); saved spots are kept for
+    when you turn it back on. Also /glabels spots.
   - Round icons: on by default. Off gives the old square icons.
   - Hide nodes I just picked: on by default. Hides a node's icon after you
     gather it, for 10 minutes (/glabels picked N for 2 to 60) or until
