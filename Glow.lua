@@ -1127,10 +1127,6 @@ local function Classify(guid)
       return
     end
     local db = ns.db
-    if name and ns.Category(name) and not ns.IsShownName(name) then
-      ns.glowWhy = tostring(raw) .. " is unticked in the node list"
-      return
-    end
     if db.glowKinds and db.glowKinds[kind] == false then
       ns.glowWhy = tostring(raw or kind) .. ": that kind is switched off"
       return
