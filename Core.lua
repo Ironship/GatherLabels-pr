@@ -1400,6 +1400,7 @@ function ns.SetNameShown(name, on)
   if ns.RefreshPins then ns.RefreshPins() end
   if ns.RefreshMap then ns.RefreshMap() end
   if ns.ShineChanged then ns.ShineChanged() end
+  if ns.GlowChanged then ns.GlowChanged("glowKinds") end
 end
 
 function ns.SetCategoryShown(category, on)
@@ -1408,6 +1409,7 @@ function ns.SetCategoryShown(category, on)
   if ns.RefreshPins then ns.RefreshPins() end
   if ns.RefreshMap then ns.RefreshMap() end
   if ns.ShineChanged then ns.ShineChanged() end
+  if ns.GlowChanged then ns.GlowChanged("glowKinds") end
 end
 
 local function PresetNodePrice(name)
@@ -1484,6 +1486,7 @@ function ns.ApplyPreset(categories, mode)
   if ns.RefreshPins then ns.RefreshPins() end
   if ns.RefreshMap then ns.RefreshMap() end
   if ns.ShineChanged then ns.ShineChanged() end
+  if ns.GlowChanged then ns.GlowChanged("glowKinds") end
 end
 
 SLASH_GATHERLABELS1 = "/glabels"
