@@ -139,11 +139,20 @@ local function Wanted()
   wanted.SoftTargetInteractArc = "2"           -- anywhere around you, no need to face it
   wanted.SoftTargetInteractOnlyInRange = "0"   -- also pick it while it's still out of reach (dim light)
   wanted.SoftTargetInteractRangeIsHard = "0"
-  wanted.SoftTargetNameplateInteract = "1"     -- give it a name plate to draw on
+  -- Give the target a name plate to draw on only while there is something
+  -- to glow (see GlowNeedsPlate); always on would put a health bar over
+  -- every NPC you face.
+  if ns.GlowNeedsPlate and ns.GlowNeedsPlate() then
+    wanted.SoftTargetNameplateInteract = "1"
+  end
   wanted.SoftTargetIconInteract = "1"          -- required for interact soft-target icons in KBM mode
   wanted.SoftTargetIconGameObject = "1"        -- objects only get that plate with this on
   wanted.SoftTargetLowPriorityIcons = "1"      -- keep interact objects active in KBM mode
-  local far = tonumber(GetCV("nameplateGameObjectMaxDistance") or "")
+  -- Judge by the backed-up original, not the current value: once bumped
+  -- to 60 the current value alone would drop the want and
+  -- restore the small distance again on the next apply.
+  local savedFar = db.glowCVars and tonumber(db.glowCVars.nameplateGameObjectMaxDistance)
+  local far = savedFar or tonumber(GetCV("nameplateGameObjectMaxDistance") or "")
   if far and far < 60 then wanted.nameplateGameObjectMaxDistance = "60" end
   return wanted
 end
@@ -1304,6 +1313,7 @@ function Refresh()
     if not IsDeadCreature(unit, Read(UnitGUID, unit)) then
       target.kind, target.isCreature = nil, false
       Hide()
+      ApplyCVars()
       ticker:SetScript("OnUpdate", nil)
       return
     end
@@ -1313,6 +1323,7 @@ function Refresh()
     if not stillValid then
       target.kind, target.isCreature = nil, false
       Hide()
+      ApplyCVars()
       ticker:SetScript("OnUpdate", nil)
       return
     end
@@ -1375,10 +1386,17 @@ function ns.GlowOnPool(anchor, name, dim)
   return ShowPool()
 end
 
+-- The soft-target nameplate CVar is only wanted while there is something
+-- to glow (a node, bobber or skinnable corpse in front of you); see Wanted.
+function ns.GlowNeedsPlate()
+  return target.kind ~= nil
+end
+
 local function NewTarget(guid)
   if preview then return end
   Hide()
   Classify(guid)
+  ApplyCVars()
   Refresh()
 end
 
