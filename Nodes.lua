@@ -289,6 +289,139 @@ for category, list in pairs({ herb = MODERN_HERBS, ore = MODERN_ORES }) do
   end
 end
 
+-- Locale-independent GameObject ID -> canonical node name (used by Glow.lua on
+-- soft-interact targets so non-English clients resolve ore veins & herbs directly).
+local OBJECT_ID_GROUPS = {
+  -- Classic & Forever herbs
+  { "Peacebloom", { 1618, 3724 } },
+  { "Wilted Peacebloom", { 656160 }, "Peacebloom" },
+  { "Silverleaf", { 1617, 3725 } },
+  { "Stunted Silverleaf", { 656161 }, "Silverleaf" },
+  { "Earthroot", { 1619, 3726 } },
+  { "Mageroyal", { 1620, 3727 } },
+  { "Briarthorn", { 1621, 3729 } },
+  { "Stranglekelp", { 2045 } },
+  { "Bruiseweed", { 1622, 3730 } },
+  { "Wild Steelbloom", { 1623 } },
+  { "Grave Moss", { 1628 } },
+  { "Kingsblood", { 1624 } },
+  { "Liferoot", { 2041 } },
+  { "Fadeleaf", { 2042 } },
+  { "Goldthorn", { 2046 } },
+  { "Khadgar's Whisker", { 2043 } },
+  { "Wintersbite", { 2044 } },
+  { "Firebloom", { 2866 } },
+  { "Purple Lotus", { 142140, 180165 } },
+  { "Arthas' Tears", { 142141, 176642 } },
+  { "Sungrass", { 142142, 176636, 180164 } },
+  { "Blindweed", { 142143, 183046 } },
+  { "Ghost Mushroom", { 142144 } },
+  { "Gromsblood", { 142145, 176637 } },
+  { "Golden Sansam", { 176583, 176638, 180167 } },
+  { "Dreamfoil", { 176584, 176639, 180168 } },
+  { "Mountain Silversage", { 176586, 176640, 180166 } },
+  { "Plaguebloom", { 176587, 176641 } },
+  { "Icecap", { 176588 } },
+  { "Black Lotus", { 176589 } },
+  { "Nightmare Moss", { 439557 }, "Grave Moss" },
+  { "Dreamroot", { 439627 }, "Earthroot" },
+  { "Moonroot", { 439810 }, "Dreamfoil" },
+  { "Star Lotus", { 439762 }, "Black Lotus" },
+  { "Hyjal Silphium", { 654624 }, "Peacebloom" },
+  { "Tomb Weed", { 694732 }, "Grave Moss" },
+  { "Demonsage", { 566786 }, "Mountain Silversage" },
+  -- TBC & Wrath herbs
+  { "Felweed", { 181270 } },
+  { "Dreaming Glory", { 181271 } },
+  { "Ragveil", { 181275 } },
+  { "Flame Cap", { 181276 } },
+  { "Terocone", { 181277 } },
+  { "Ancient Lichen", { 181278 } },
+  { "Netherbloom", { 181279 } },
+  { "Nightmare Vine", { 181280 } },
+  { "Mana Thistle", { 181281 } },
+  { "Goldclover", { 189973 } },
+  { "Tiger Lily", { 190169 } },
+  { "Talandra's Rose", { 190170 } },
+  { "Adder's Tongue", { 191019 } },
+  { "Lichbloom", { 190171 } },
+  { "Icethorn", { 190172 } },
+  { "Frost Lotus", { 190176 } },
+  -- Classic & Forever ores
+  { "Copper Vein", { 1731, 2055, 3763, 103713, 103714 } },
+  { "Poor Copper Vein", { 562111 }, "Copper Vein" },
+  { "Tin Vein", { 1732, 2054, 3764, 103709, 103711 } },
+  { "Silver Vein", { 1733, 105569 } },
+  { "Ooze Covered Silver Vein", { 73940 } },
+  { "Iron Deposit", { 1735, 103710, 103712, 73939 } },
+  { "Gold Vein", { 1734, 150080, 181109 } },
+  { "Ooze Covered Gold Vein", { 73941 } },
+  { "Mithril Deposit", { 2040, 150079, 176645 } },
+  { "Ooze Covered Mithril Deposit", { 123310 } },
+  { "Truesilver Deposit", { 2047, 150081, 181108 } },
+  { "Ooze Covered Truesilver Deposit", { 123309 } },
+  { "Dark Iron Deposit", { 165658 } },
+  { "Small Thorium Vein", { 324, 150082, 176643 } },
+  { "Ooze Covered Thorium Vein", { 123848 } },
+  { "Rich Thorium Vein", { 175404, 176644 } },
+  { "Ooze Covered Rich Thorium Vein", { 177388 } },
+  { "Hakkari Thorium Vein", { 180215 } },
+  { "Incendicite Mineral Vein", { 1610, 1667 } },
+  { "Lesser Bloodstone Deposit", { 2653 } },
+  { "Indurium Mineral Vein", { 19903 } },
+  { "Small Obsidian Chunk", { 181068 } },
+  { "Large Obsidian Chunk", { 181069 } },
+  { "Cold Iron Deposit", { 439558 }, "Iron Deposit" },
+  { "Fool's Gold Vein", { 439628 }, "Gold Vein" },
+  { "Starsilver Vein", { 439778 }, "Truesilver Deposit" },
+  { "Greater Moonstone Formation", { 439815 }, "Silver Vein" },
+  { "Heavy Thorium Vein", { 566779 }, "Rich Thorium Vein" },
+  { "Chunk of Amber", { 656332 }, "Copper Vein" },
+  { "Large Chunk of Amber", { 656333 }, "Copper Vein" },
+  -- TBC & Wrath ores
+  { "Fel Iron Deposit", { 181555 } },
+  { "Adamantite Deposit", { 181556 } },
+  { "Rich Adamantite Deposit", { 181569, 181570 } },
+  { "Khorium Vein", { 181557 } },
+  { "Nethercite Deposit", { 185877 } },
+  { "Cobalt Deposit", { 189978 } },
+  { "Rich Cobalt Deposit", { 189979 } },
+  { "Saronite Deposit", { 189980 } },
+  { "Rich Saronite Deposit", { 189981 } },
+  { "Titanium Vein", { 191133 } },
+  -- Fishing pools
+  { "Oily Blackmouth School", { 180750, 180900, 180682, 180664, 180582 } },
+  { "Firefin Snapper School", { 180683, 180752, 180902, 180657 } },
+  { "Stonescale Eel Swarm", { 180712 } },
+  { "Sagefish School", { 180656, 180663 } },
+  { "Greater Sagefish School", { 180684 } },
+  { "School of Deviate Fish", { 180658 } },
+  -- Treasure chests & footlockers
+  { "Battered Chest", { 2843, 2849, 75293, 106318, 106319 } },
+  { "Solid Chest", { 2850, 2852, 2855, 2857, 4149, 74448, 75298, 75299, 75300, 153451, 153453, 153454, 153461, 153462, 153463, 153464 } },
+  { "Large Iron Bound Chest", { 74447, 75295, 75296, 75297, 153465 } },
+  { "Large Mithril Bound Chest", { 131978, 153468, 153469 } },
+  { "Dented Chest", { 626718, 626752 } },
+  { "Practice Lockbox", { 178244, 178245, 178246 } },
+  { "Buccaneer's Strongbox", { 123330, 123331, 123332, 123333 } },
+  { "Alliance Strongbox", { 3714, 105570 } },
+  { "Battered Footlocker", { 179486, 179488, 179490 } },
+  { "Waterlogged Footlocker", { 179487, 179489, 179491 } },
+  { "Dented Footlocker", { 179492, 179494, 179496 } },
+  { "Mossy Footlocker", { 179493, 179497 } },
+  { "Scarlet Footlocker", { 179498 } },
+}
+
+ns.OBJECT_ID_TO_NODE = {}
+for _, group in ipairs(OBJECT_ID_GROUPS) do
+  local canonName = ns.NODES[group[1]] and group[1] or group[3]
+  if canonName and ns.NODES[canonName] then
+    for _, id in ipairs(group[2]) do
+      ns.OBJECT_ID_TO_NODE[id] = canonName
+    end
+  end
+end
+
 ---------------------------------------------------------------------------
 -- Short names for the minimap and world map labels (Settings: "Short
 -- names"). The usual shorthand for the common nodes; anything else gets

@@ -109,6 +109,7 @@ local function InitDB()
   db.hidden = db.hidden or {}   -- [node name] = true when unchecked in Settings
   db.learned = db.learned or {} -- [node name] = "herb"/"ore" for names not in Nodes.lua
   db.icons = db.icons or {}     -- [node name] = icon of the loot, for learned names
+  db.items = db.items or {}     -- [node name] = itemID of the loot, for learned names
   db.shine = db.shine or { herb = true, ore = true, fish = false, treasure = false } -- kinds that sparkle by themselves
   db.glowKinds = db.glowKinds or { herb = true, ore = true, skin = true, treasure = true, fish = true, bobber = true }
   if db.glowKinds.skin == nil then db.glowKinds.skin = true end
@@ -158,6 +159,13 @@ local function GoodPrice(price)
 end
 
 local function GoldwrightPrice(itemID)
+  local gwApi = _G.GoldwrightAPI
+  if type(gwApi) == "table" and type(gwApi.GetPrice) == "function" then
+    for _, kind in ipairs({ "market", "min", "normal" }) do
+      local ok, p = pcall(gwApi.GetPrice, itemID, kind)
+      if ok and GoodPrice(p) then return p end
+    end
+  end
   local gw = _G.Goldwright
   if type(gw) ~= "table" or type(gw.ItemData) ~= "function" then return nil end
   -- Never query GW.ItemData before Goldwright has loaded its data pack on PLAYER_LOGIN,
@@ -187,6 +195,10 @@ local function GoldwrightPrice(itemID)
     local okR, p = pcall(gw.RecentPrice, itemID, side)
     if okR and GoodPrice(p) then return p end
   end
+end
+
+function ns.ClearPriceCache()
+  wipe(priceCache)
 end
 
 -- Returns (copper, fromAuction, sourceName). Cached per itemID (60s for AH, 2s fallback).
@@ -271,8 +283,21 @@ end
 
 function ns.NodePrice(name)
   if type(name) ~= "string" or name == "" then return 0, false, nil end
-  local node = ns.NODES[name]
-  local itemID = node and node.item and node.item > 0 and node.item or LookupItemIDByName(name)
+  local canon = ns.Canon and ns.Canon(name) or name
+  local node = ns.NODES[canon] or ns.NODES[name]
+  local learnedItem = ns.db and ns.db.items and (ns.db.items[name] or ns.db.items[canon])
+  local itemID = (node and node.item and node.item > 0 and node.item)
+    or (type(learnedItem) == "number" and learnedItem > 0 and learnedItem)
+    or LookupItemIDByName(canon)
+    or (canon ~= name and LookupItemIDByName(name) or nil)
+  if itemID then
+    return ns.ItemPrice(itemID)
+  end
+  return 0, false, nil
+end
+
+function ns.SkinPrice(level, reqSkill)
+  local itemID = ns.SkinningItemForLevel and ns.SkinningItemForLevel(level, reqSkill) or nil
   if itemID then
     return ns.ItemPrice(itemID)
   end
@@ -353,8 +378,95 @@ end
 
 -- Non-English clients: lazily map localized item names from the game client back
 -- to canonical node names so skill levels, short names, icons and AH prices work.
-local localeMap, localeComplete, localeAttempts, localeLastBuild = nil, false, 0, 0
+local localeMap, localeFullList, localeOreStems = nil, nil, nil
+local localeComplete, localeAttempts, localeLastBuild = false, 0, 0
+local localeEntryCount = 0
 local IS_NON_ENGLISH = GetLocale and (GetLocale() ~= "enUS" and GetLocale() ~= "enGB")
+
+-- Ore node nouns across locales, used to guard ore-stem substring matching so
+-- towns/NPCs (e.g. "Goldhain", "Eisenschmiede") are never mistaken for veins.
+local ORE_NODE_WORDS = {
+  "vorkommen", "ablagerung", "ader", "brocken", "fl\195\182z", "formation", -- deDE
+  "vein", "deposit", "seam", "chunk",                                       -- enUS/enGB
+  "filon", "gisement",                                                      -- frFR
+  "fil\195\179n", "dep\195\179sito", "yacimiento",                          -- esES/esMX
+  "jazida", "veio",                                                         -- ptBR
+  "giacimento", "vena",                                                     -- itIT
+  "\208\182\208\184\208\187\208\176", "\208\183\208\176\208\187\208\181\208\182\208\184", -- ruRU (жила, залежи)
+  "\234\180\145\235\167\165",                                               -- koKR (광맥)
+  "\231\159\191", "\231\164\166",                                           -- zhCN (矿) / zhTW (礦)
+}
+
+local RICH_NODE_WORDS = {
+  "reich", "rich", "riche", "rico",
+  "\208\177\208\190\208\179\208\176\209\130", -- ruRU (богат)
+  "\237\146\141\235\182\128",                 -- koKR (풍부)
+  "\229\175\140",                             -- zhCN/zhTW (富)
+}
+
+local function IsOreNodeName(low, rawName)
+  if ns.db and ns.db.learned and rawName and ns.db.learned[rawName] == "ore" then
+    return true
+  end
+  for i = 1, #ORE_NODE_WORDS do
+    if low:find(ORE_NODE_WORDS[i], 1, true) then return true end
+  end
+  return false
+end
+
+local function IsRichNodeName(low)
+  for i = 1, #RICH_NODE_WORDS do
+    if low:find(RICH_NODE_WORDS[i], 1, true) then return true end
+  end
+  return false
+end
+
+local function ExtractOreStem(low, locCode)
+  local stem
+  if locCode == "deDE" then
+    -- e.g. "kupfererz" -> "kupfer", "echtsilbererz" -> "echtsilber", "geringes blutsteinerz" -> "blutstein"
+    stem = low:match("^(.+)erz$")
+    if stem then
+      local lastWord = stem:match("([^%s%-]+)$")
+      if lastWord and #lastWord >= 4 and lastWord ~= stem then
+        stem = lastWord
+      end
+    end
+  elseif locCode == "frFR" then
+    stem = low:match("^minerai de (.+)$") or low:match("^minerai d'(.+)$")
+  elseif locCode == "esES" or locCode == "esMX" then
+    stem = low:match("^mena de (.+)$")
+  elseif locCode == "ptBR" then
+    stem = low:match("^min\195\169rio de (.+)$")
+  elseif locCode == "itIT" then
+    stem = low:match("^minerale di (.+)$")
+  elseif locCode == "ruRU" then
+    stem = low:match("^(.+) \209\128\209\131\208\180\208\176$")
+  elseif locCode == "koKR" then
+    stem = low:match("^(.+) \234\180\145\236\132\157$")
+  elseif locCode == "zhCN" then
+    stem = low:match("^(.+)\231\159\191\231\159\179$")
+  elseif locCode == "zhTW" then
+    stem = low:match("^(.+)\231\164\166\231\159\179$")
+  end
+  if not stem then
+    stem = low:match("^(.+) ore$")
+  end
+  local minLen = (locCode == "zhCN" or locCode == "zhTW" or locCode == "koKR") and 2 or 3
+  if stem and #stem >= minLen then return stem end
+  return nil
+end
+
+local function RichVariantFor(canonName)
+  if canonName == "Small Thorium Vein" and ns.NODES["Rich Thorium Vein"] then
+    return "Rich Thorium Vein"
+  end
+  local rich = "Rich " .. canonName
+  if ns.NODES[rich] then return rich end
+  return canonName
+end
+
+local canon, canonCount = {}, 0
 
 local function ResolveLocalized(name)
   if not IS_NON_ENGLISH or type(name) ~= "string" or name == "" then return nil end
@@ -363,8 +475,12 @@ local function ResolveLocalized(name)
     localeAttempts = localeAttempts + 1
     localeLastBuild = now
     localeMap = localeMap or {}
+    local locCode = GetLocale and GetLocale() or ""
     local getName = (C_Item and C_Item.GetItemNameByID) or (GetItemInfo and function(id) return (GetItemInfo(id)) end)
-    local missing = 0
+    local missing, added = 0, 0
+    local stemSeen = {}
+    localeFullList = {}
+    localeOreStems = {}
     if getName then
       for _, c in ipairs(ns.CATEGORIES) do
         for _, canonName in ipairs(ns.NODE_LIST[c.key] or {}) do
@@ -373,7 +489,17 @@ local function ResolveLocalized(name)
             local ok, loc = pcall(getName, node.item)
             if ok and type(loc) == "string" and loc ~= "" then
               local low = loc:lower()
-              if not localeMap[low] then localeMap[low] = canonName end
+              if not localeMap[low] then
+                localeMap[low] = canonName
+                added = added + 1
+              end
+              if node.category == "ore" then
+                local stem = ExtractOreStem(low, locCode)
+                if stem and not stemSeen[stem] then
+                  stemSeen[stem] = canonName
+                  localeOreStems[#localeOreStems + 1] = { pat = stem, canon = canonName }
+                end
+              end
             else
               missing = missing + 1
             end
@@ -381,22 +507,49 @@ local function ResolveLocalized(name)
         end
       end
     end
+    for low, canonName in pairs(localeMap) do
+      if #low >= 4 then
+        localeFullList[#localeFullList + 1] = { pat = low, canon = canonName }
+      end
+    end
+    table.sort(localeFullList, function(a, b) return #a.pat > #b.pat end)
+    table.sort(localeOreStems, function(a, b) return #a.pat > #b.pat end)
     localeComplete = (missing == 0)
+    if added > 0 then
+      localeEntryCount = localeEntryCount + added
+      wipe(canon)
+      canonCount = 0
+    end
   end
   if not localeMap then return nil end
   local low = name:lower()
   if localeMap[low] then return localeMap[low] end
-  -- Prefix/substring match for ore veins & localized variants (e.g. "Kupfervorkommen")
-  for loc, canonName in pairs(localeMap) do
-    if #loc >= 4 and low:find(loc, 1, true) then
-      return canonName
+  -- Longest-first full localized item name substring match (e.g. "Verkümmertes Silberblatt").
+  if localeFullList then
+    for i = 1, #localeFullList do
+      local e = localeFullList[i]
+      if low:find(e.pat, 1, true) then
+        return e.canon
+      end
+    end
+  end
+  -- Longest-first localized ore stem match for ore veins/deposits (e.g. "Kupfervorkommen",
+  -- "Mageres Kupfervorkommen", "Echtsilberablagerung", "Reiches Thoriumvorkommen").
+  if localeOreStems and #localeOreStems > 0 and IsOreNodeName(low, name) then
+    for i = 1, #localeOreStems do
+      local e = localeOreStems[i]
+      if low:find(e.pat, 1, true) then
+        if IsRichNodeName(low) then
+          return RichVariantFor(e.canon)
+        end
+        return e.canon
+      end
     end
   end
 end
 
-local canon, canonCount = {}, 0
 function ns.Canon(name)
-  if ns.NODES[name] or ns.db.learned[name] then return name end
+  if ns.NODES[name] then return name end
   local base = canon[name]
   if base == nil then
     base = CanonFishPool(name) or ResolveLocalized(name) or false
@@ -408,11 +561,13 @@ function ns.Canon(name)
         end
       end
     end
-    if canonCount > 500 then
-      wipe(canon)
-      canonCount = 0
+    if base or not IS_NON_ENGLISH or localeComplete then
+      if canonCount > 500 then
+        wipe(canon)
+        canonCount = 0
+      end
+      canon[name], canonCount = base, canonCount + 1
     end
-    canon[name], canonCount = base, canonCount + 1
   end
   return base or name
 end
@@ -1021,15 +1176,42 @@ end
 
 local pending, pendingSkin, lastGather
 
+local SKINNING_SPELLS = {
+  [8613] = true, [8617] = true, [8618] = true, [10768] = true,
+  [32678] = true, [50305] = true, [74522] = true, [102216] = true,
+}
+
 local function IsSkinningSpell(spellID, spellName)
-  if spellID == 8613 then return true end
+  if spellID and SKINNING_SPELLS[spellID] then return true end
   if type(spellName) ~= "string" or spellName == "" then return false end
   local localSkin = SpellName(8613)
   return spellName == "Skinning" or (localSkin and spellName == localSkin)
 end
 
+local priceHooksDone = false
+local function HookPriceProviders()
+  if priceHooksDone then return end
+  local hookedAny = false
+  local function OnPriceDataChanged()
+    ns.ClearPriceCache()
+    if ns.GlowChanged then ns.GlowChanged("showValue") end
+  end
+  if type(_G.GoldwrightAPI) == "table" and type(_G.GoldwrightAPI.RegisterCallback) == "function" then
+    pcall(_G.GoldwrightAPI.RegisterCallback, "READY", OnPriceDataChanged)
+    pcall(_G.GoldwrightAPI.RegisterCallback, "PRICES_CHANGED", OnPriceDataChanged)
+    hookedAny = true
+  end
+  if type(_G.AuctionMaster) == "table" and type(_G.AuctionMaster.API) == "table"
+      and type(_G.AuctionMaster.API.AddDataChangeListener) == "function" then
+    pcall(_G.AuctionMaster.API.AddDataChangeListener, OnPriceDataChanged)
+    hookedAny = true
+  end
+  if hookedAny then priceHooksDone = true end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("UNIT_SPELLCAST_SENT")
 -- Only your own casts matter here, so don't wake up for everyone else's.
 if not pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player") then
@@ -1056,7 +1238,10 @@ events:SetScript("OnEvent", function(_, event, ...)
       if mining then GATHER_SPELLS[mining] = "ore" end
       if opening then GATHER_SPELLS[opening] = "treasure" end
       BuildRequirementPatterns()
+      HookPriceProviders()
     end
+  elseif event == "PLAYER_LOGIN" then
+    HookPriceProviders()
   elseif event == "UNIT_SPELLCAST_SENT" then
     local unit, target, castGUID, spellID = ...
     if unit ~= "player" or not ns.db then return end
@@ -1114,11 +1299,20 @@ events:SetScript("OnEvent", function(_, event, ...)
       if ns.OnGatherLoot then ns.OnGatherLoot(name) end
       if name then
         local known = ns.NODES[name] and ns.NODES[name].item > 0
-        if not known and not ns.db.icons[name] and GetLootSlotInfo then
-          local icon = GetLootSlotInfo(1)
-          if icon then
-            ns.db.icons[name] = icon
-            iconCache[name] = nil
+        if not known then
+          if not ns.db.icons[name] and GetLootSlotInfo then
+            local icon = GetLootSlotInfo(1)
+            if icon then
+              ns.db.icons[name] = icon
+              iconCache[name] = nil
+            end
+          end
+          if ns.db.items and not ns.db.items[name] and GetLootSlotLink then
+            local link = GetLootSlotLink(1)
+            local itemID = type(link) == "string" and not IsSecretValue(link) and tonumber(link:match("item:(%d+)"))
+            if itemID and itemID > 0 then
+              ns.db.items[name] = itemID
+            end
           end
         end
       end

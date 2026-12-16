@@ -613,6 +613,10 @@ local function CountLootInner()
   end
   if foundAny then
     lootCountedForCast = true
+    local now = GetTime()
+    lastActivity = now
+    if paused then ResumeClock() end
+    runningSince = runningSince or now
   end
   if zoneValue > 0 then
     local z = EnsureZone(CurrentZoneName())
@@ -695,6 +699,10 @@ local function FlushChatLoot()
   wipe(pendingChatLoot)
   if recordToSession then
     lootCountedForCast = true
+    local now = GetTime()
+    lastActivity = now
+    if paused then ResumeClock() end
+    runningSince = runningSince or now
     if nodeTotal > 0 then
       local z = EnsureZone(CurrentZoneName())
       z.value = (z.value or 0) + nodeTotal

@@ -106,6 +106,9 @@ end
 -- red too low, orange/yellow/green still gives skill points, grey no longer does.
 function ns.SkillInfo(name)
   local node = ns.NODES[name]
+  if not node and ns.Canon and type(name) == "string" then
+    node = ns.NODES[ns.Canon(name)]
+  end
   if not node or not node.skill or ns.IS_RETAIL then return end
   local need, have = node.skill, ns.SkillRank(node.category)
   return need, have, DifficultyColor(need, have), SKILL_NAME[node.category]
@@ -117,6 +120,36 @@ function ns.SkinningSkillForLevel(level)
   if level <= 10 then return 1 end
   if level <= 20 then return (level - 10) * 10 end
   return level * 5
+end
+
+-- Expected primary leather itemID from skinning a creature of the given level
+-- (or required skinning skill when creature level is unknown / boss -1).
+function ns.SkinningItemForLevel(level, reqSkill)
+  if type(level) == "number" and level >= 1 then
+    if level <= 6  then return 2934 end   -- Ruined Leather Scraps
+    if level <= 18 then return 2318 end   -- Light Leather
+    if level <= 28 then return 2319 end   -- Medium Leather
+    if level <= 38 then return 4234 end   -- Heavy Leather
+    if level <= 48 then return 4304 end   -- Thick Leather
+    if level <= 60 then return 8170 end   -- Rugged Leather
+    if level <= 70 then return 21887 end  -- Knothide Leather
+    if level <= 80 then return 33568 end  -- Borean Leather
+    if level <= 85 then return 52976 end  -- Savage Leather
+    if level <= 90 then return 72120 end  -- Exotic Leather
+    return nil
+  end
+  if type(reqSkill) == "number" and reqSkill >= 1 then
+    if reqSkill >= 475 then return 72120 end  -- Exotic Leather
+    if reqSkill >= 425 then return 52976 end  -- Savage Leather
+    if reqSkill >= 355 then return 33568 end  -- Borean Leather
+    if reqSkill >= 305 then return 21887 end  -- Knothide Leather
+    if reqSkill >= 245 then return 8170 end   -- Rugged Leather
+    if reqSkill >= 195 then return 4304 end   -- Thick Leather
+    if reqSkill >= 145 then return 4234 end   -- Heavy Leather
+    if reqSkill >= 90  then return 2319 end   -- Medium Leather
+    return 2318                               -- Light Leather
+  end
+  return nil
 end
 
 -- Reads Skinning status and optional explicit skill requirement from a unit's tooltip.
