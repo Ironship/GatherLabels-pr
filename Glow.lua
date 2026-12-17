@@ -223,7 +223,12 @@ local function GlowParent()
   glowHolder = CreateFrame("Frame", "GatherLabelsGlowHolder", world)
   glowHolder:SetAllPoints(UIParent)
   SyncGlowHolder()
-  glowHolder:Show()
+  glowHolder:SetShown(UIParent:IsShown())
+  -- 1.17.1: still hidden with the whole interface (Alt+Z, cinematics), as in
+  -- 1.16. Only a hide counts: another add-on fading UIParent's alpha still
+  -- leaves the glow alone.
+  UIParent:HookScript("OnHide", function() glowHolder:Hide() end)
+  UIParent:HookScript("OnShow", function() glowHolder:Show() end)
   return glowHolder
 end
 
@@ -1164,6 +1169,11 @@ local function Classify(guid)
       return
     end
     local db = ns.db
+    -- 1.17.1: nodes unticked in the node lists never glow.
+    if name and ns.Category(name) and ns.IsShownName and not ns.IsShownName(name) then
+      ns.glowWhy = tostring(raw) .. " is unticked in the node list"
+      return
+    end
     if db.glowKinds and db.glowKinds[kind] == false then
       ns.glowWhy = tostring(raw or kind) .. ": that kind is switched off"
       return
