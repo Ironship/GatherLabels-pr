@@ -1133,7 +1133,7 @@ end
 
 -- Work out what the soft-interact object (or dead skinnable corpse) is.
 local function Classify(guid)
-  target.kind, target.name, target.low = nil, nil, false
+  target.kind, target.name, target.canon, target.low = nil, nil, nil, false
   target.unit, target.isCreature, target.level = nil, false, nil
   if Secret(guid) or type(guid) ~= "string" then guid = Read(UnitGUID, SOFT) end
   target.guid = guid
@@ -1144,9 +1144,10 @@ local function Classify(guid)
 
   if hasSoft and softIsGameObject then
     local raw = Read(UnitName, SOFT)
-    local name = type(raw) == "string" and raw ~= "" and ns.Canon(raw) or nil
-    local kind = name and ns.Category(name) or nil
     local id = type(guid) == "string" and tonumber(guid:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
+    local byID = id and ns.OBJECT_ID_TO_NODE and ns.OBJECT_ID_TO_NODE[id] or nil
+    local name = byID or (type(raw) == "string" and raw ~= "" and ns.Canon(raw) or nil)
+    local kind = name and ns.Category(name) or nil
     if id == BOBBER then kind = "bobber" end
     if not kind then
       local cursorKind = ReadCursor(SOFT)
@@ -1157,15 +1158,12 @@ local function Classify(guid)
       end
     end
     target.name = raw
+    target.canon = name
     if not kind then
       ns.glowWhy = "in front of you: " .. tostring(raw or "?") .. " (not a herb, vein, chest or bobber)"
       return
     end
     local db = ns.db
-    if name and ns.Category(name) and not ns.IsShownName(name) then
-      ns.glowWhy = tostring(raw) .. " is unticked in the node list"
-      return
-    end
     if db.glowKinds and db.glowKinds[kind] == false then
       ns.glowWhy = tostring(raw or kind) .. ": that kind is switched off"
       return
@@ -1239,7 +1237,7 @@ local function SetLabel()
     glow.label:Hide()
     return
   end
-  local canon = ns.Canon(name)
+  local canon = target.canon or ns.Canon(name)
   local need, _, color, skill, _, isLocked = ResolveTargetSkill(canon)
 
   local lines = {}
@@ -1260,8 +1258,13 @@ local function SetLabel()
   elseif target.low and need and skill then
     lines[#lines + 1] = "|cffff2020" .. tostring(skill) .. " " .. tostring(need) .. "|r"
   end
-  if db.showValue and target.kind ~= "skin" and target.kind ~= "bobber" and ns.NodePrice and ns.Money then
-    local price, isAH = ns.NodePrice(canon)
+  if db.showValue and target.kind ~= "bobber" and ns.Money then
+    local price, isAH
+    if target.kind == "skin" and ns.SkinPrice then
+      price, isAH = ns.SkinPrice(target.level, need)
+    elseif ns.NodePrice then
+      price, isAH = ns.NodePrice(canon)
+    end
     if isAH and price and price > 0 then
       lines[#lines + 1] = ns.Money(price, true)
     end
@@ -1473,7 +1476,7 @@ function ns.GlowPreview(kind)
   Hide()
   preview = true
   kind = COLOR[kind] and kind or "herb"
-  target.kind, target.name, target.low = kind, SAMPLE[kind], false
+  target.kind, target.name, target.canon, target.low = kind, SAMPLE[kind], nil, false
   target.isCreature = (kind == "skin")
   target.level = (kind == "skin") and 20 or nil
   target.unit = nil
@@ -1514,12 +1517,15 @@ function ns.GlowDebug()
   local pInfo = plate and (" plate=yes iconVis=" .. (iconVis and "yes" or "no")) or " plate=no"
   local extra = ""
   if type(target.name) == "string" then
-    local canon = ns.Canon(target.name)
+    local canon = target.canon or ns.Canon(target.name)
     local need, have, _, skill = ResolveTargetSkill(canon)
     if need and skill then
       extra = extra .. string.format(" skill=%s %d (you:%s)", skill, need, tostring(have))
     end
-    if ns.NodePrice then
+    if target.kind == "skin" and ns.SkinPrice then
+      local price, isAH, src = ns.SkinPrice(target.level, need)
+      extra = extra .. string.format(" price=%d ah=%s src=%s", price or 0, tostring(isAH), tostring(src))
+    elseif ns.NodePrice then
       local price, isAH, src = ns.NodePrice(canon)
       extra = extra .. string.format(" price=%d ah=%s src=%s", price or 0, tostring(isAH), tostring(src))
     end
@@ -1546,6 +1552,9 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("PLAYER_SOFT_INTERACT_CHANGED")
 events:RegisterEvent("PLAYER_TARGET_CHANGED")
+events:RegisterEvent("LOOT_CLOSED")
+pcall(events.RegisterEvent, events, "UNIT_DYNAMIC_FLAGS")
+pcall(events.RegisterEvent, events, "UNIT_FLAGS")
 events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1553,6 +1562,7 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("CVAR_UPDATE")
 events:RegisterEvent("SKILL_LINES_CHANGED")
 local reapply = false
+local lootRecheck = false
 events:SetScript("OnEvent", function(_, event, a, b)
   if not ns.db then return end
   if event == "PLAYER_SOFT_INTERACT_CHANGED" then
@@ -1560,6 +1570,23 @@ events:SetScript("OnEvent", function(_, event, a, b)
   elseif event == "PLAYER_TARGET_CHANGED" then
     if not target.kind or target.unit == "target" then
       NewTarget(nil)
+    end
+  elseif event == "UNIT_DYNAMIC_FLAGS" or event == "UNIT_FLAGS" then
+    if (a == SOFT or a == "target") and (target.isCreature or not target.kind) then
+      NewTarget(nil)
+    end
+  elseif event == "LOOT_CLOSED" then
+    if target.isCreature or not target.kind then
+      NewTarget(nil)
+      if not target.kind and not lootRecheck and C_Timer and C_Timer.After then
+        lootRecheck = true
+        C_Timer.After(0.2, function()
+          lootRecheck = false
+          if not preview and (target.isCreature or not target.kind) then
+            NewTarget(nil)
+          end
+        end)
+      end
     end
   elseif event == "NAME_PLATE_UNIT_ADDED" then
     if type(a) == "string" and not Secret(a) then activeUnits[a] = true end

@@ -106,6 +106,9 @@ end
 -- red too low, orange/yellow/green still gives skill points, grey no longer does.
 function ns.SkillInfo(name)
   local node = ns.NODES[name]
+  if not node and ns.Canon and type(name) == "string" then
+    node = ns.NODES[ns.Canon(name)]
+  end
   if not node or not node.skill or ns.IS_RETAIL then return end
   local need, have = node.skill, ns.SkillRank(node.category)
   return need, have, DifficultyColor(need, have), SKILL_NAME[node.category]
@@ -117,6 +120,36 @@ function ns.SkinningSkillForLevel(level)
   if level <= 10 then return 1 end
   if level <= 20 then return (level - 10) * 10 end
   return level * 5
+end
+
+-- Expected primary leather itemID from skinning a creature of the given level
+-- (or required skinning skill when creature level is unknown / boss -1).
+function ns.SkinningItemForLevel(level, reqSkill)
+  if type(level) == "number" and level >= 1 then
+    if level <= 6  then return 2934 end   -- Ruined Leather Scraps
+    if level <= 18 then return 2318 end   -- Light Leather
+    if level <= 28 then return 2319 end   -- Medium Leather
+    if level <= 38 then return 4234 end   -- Heavy Leather
+    if level <= 48 then return 4304 end   -- Thick Leather
+    if level <= 60 then return 8170 end   -- Rugged Leather
+    if level <= 70 then return 21887 end  -- Knothide Leather
+    if level <= 80 then return 33568 end  -- Borean Leather
+    if level <= 85 then return 52976 end  -- Savage Leather
+    if level <= 90 then return 72120 end  -- Exotic Leather
+    return nil
+  end
+  if type(reqSkill) == "number" and reqSkill >= 1 then
+    if reqSkill >= 475 then return 72120 end  -- Exotic Leather
+    if reqSkill >= 425 then return 52976 end  -- Savage Leather
+    if reqSkill >= 355 then return 33568 end  -- Borean Leather
+    if reqSkill >= 305 then return 21887 end  -- Knothide Leather
+    if reqSkill >= 245 then return 8170 end   -- Rugged Leather
+    if reqSkill >= 195 then return 4304 end   -- Thick Leather
+    if reqSkill >= 145 then return 4234 end   -- Heavy Leather
+    if reqSkill >= 90  then return 2319 end   -- Medium Leather
+    return 2318                               -- Light Leather
+  end
+  return nil
 end
 
 -- Reads Skinning status and optional explicit skill requirement from a unit's tooltip.
@@ -279,26 +312,98 @@ events:SetScript("OnEvent", function()
   if ns.OnSettingsChanged then ns.OnSettingsChanged() end
 end)
 
--- Hovering a node in the world: add the skill line under its name.
-if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType
-    and Enum.TooltipDataType.Object then
-  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Object, function(tooltip)
-    if tooltip ~= GameTooltip or not ns.db or ns.IS_RETAIL then return end
-    pcall(function()
-      local first = GameTooltipTextLeft1:GetText()
-      if issecretvalue and issecretvalue(first) then return end
-      if type(first) ~= "string" then return end
-      local name = ns.Canon and ns.Canon(ns.Clean(first)) or ns.Clean(first)
-      local text = ns.SkillText(name)
-      if not text then return end
-      local need = tostring(ns.NODES[name].skill)
-      -- Leave it alone if the game already shows the requirement.
-      for i = 2, tooltip:NumLines() do
-        local line = _G["GameTooltipTextLeft" .. i]:GetText()
-        if type(line) == "string" and not (issecretvalue and issecretvalue(line)) and line:find(need, 1, true) then return end
-      end
-      tooltip:AddLine(text)
-      tooltip:Show()
+-- Hovering a node in the world: add the skill line and AH value under its name.
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+  if Enum.TooltipDataType.Object then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Object, function(tooltip)
+      if tooltip ~= GameTooltip or not ns.db then return end
+      pcall(function()
+        local first = GameTooltipTextLeft1 and GameTooltipTextLeft1:GetText()
+        if issecretvalue and issecretvalue(first) then return end
+        if type(first) ~= "string" then return end
+        local name = ns.Canon and ns.Canon(ns.Clean(first)) or ns.Clean(first)
+        local changed = false
+
+        local text = not ns.IS_RETAIL and ns.SkillText(name) or nil
+        if text and ns.NODES[name] and ns.NODES[name].skill then
+          local need = tostring(ns.NODES[name].skill)
+          local hasSkillLine = false
+          for i = 2, tooltip:NumLines() do
+            local fs = _G["GameTooltipTextLeft" .. i]
+            local line = fs and fs:GetText()
+            if type(line) == "string" and not (issecretvalue and issecretvalue(line)) and line:find(need, 1, true) then
+              hasSkillLine = true
+              break
+            end
+          end
+          if not hasSkillLine then
+            tooltip:AddLine(text)
+            changed = true
+          end
+        end
+
+        if ns.db.showValue and ns.NodePrice and ns.Money then
+          local hasAH = false
+          for i = 2, tooltip:NumLines() do
+            local fs = _G["GameTooltipTextLeft" .. i]
+            local line = fs and fs:GetText()
+            if type(line) == "string" and not (issecretvalue and issecretvalue(line)) and line:find("^AH:") then
+              hasAH = true
+              break
+            end
+          end
+          if not hasAH then
+            local price, isAH = ns.NodePrice(name)
+            if isAH and price and price > 0 then
+              tooltip:AddLine("AH: " .. ns.Money(price, true), 0.72, 0.67, 0.56)
+              changed = true
+            end
+          end
+        end
+
+        if changed then tooltip:Show() end
+      end)
     end)
-  end)
+  end
+
+  if Enum.TooltipDataType.Unit then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip)
+      if tooltip ~= GameTooltip or not ns.db or not ns.db.showValue or not ns.SkinPrice or not ns.Money then return end
+      pcall(function()
+        local _, unit = tooltip:GetUnit()
+        if not unit or (issecretvalue and issecretvalue(unit)) then return end
+        if not (UnitExists and UnitExists(unit) and UnitIsDead and UnitIsDead(unit)) then return end
+        if UnitIsPlayer and UnitIsPlayer(unit) then return end
+
+        local skinWord = type(UNIT_SKINNABLE_LEATHER) == "string" and UNIT_SKINNABLE_LEATHER:lower() or "skinnable"
+        local skinSkillLower = LocalizedSkillName("skin"):lower()
+        local isSkinnable, reqSkill, hasAH = false, nil, false
+        for i = 2, tooltip:NumLines() do
+          local fs = _G["GameTooltipTextLeft" .. i]
+          local txt = fs and fs:GetText()
+          if type(txt) == "string" and not (issecretvalue and issecretvalue(txt)) then
+            if txt:find("^AH:") then hasAH = true end
+            local low = txt:lower()
+            if low == skinWord or low:find(skinWord, 1, true) then
+              isSkinnable = true
+            end
+            if low:find(skinSkillLower, 1, true) or low:find("skinning", 1, true) then
+              local num = tonumber(txt:match("(%d+)"))
+              if num and num > 0 then reqSkill = num end
+              isSkinnable = true
+            end
+          end
+        end
+        if not isSkinnable or hasAH then return end
+
+        local level = UnitLevel and UnitLevel(unit) or nil
+        if issecretvalue and issecretvalue(level) then level = nil end
+        local price, isAH = ns.SkinPrice(level, reqSkill)
+        if isAH and price and price > 0 then
+          tooltip:AddLine("AH: " .. ns.Money(price, true), 0.72, 0.67, 0.56)
+          tooltip:Show()
+        end
+      end)
+    end)
+  end
 end
