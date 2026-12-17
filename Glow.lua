@@ -199,7 +199,35 @@ end
 -- The light
 ------------------------------------------------------------------------
 
-local glow = CreateFrame("Frame", "GatherLabelsGlow", UIParent)
+-- The light lives on a holder on WorldFrame, scaled to match UIParent (the
+-- same trick Fishing Companion uses for its own HUD parts), instead of being
+-- a child of UIParent. The light is anchored to name plates out in the
+-- world, and as a UIParent child it was faded away whenever another add-on
+-- hid the whole interface for a while — Fishing Companion's fishing camera
+-- fades every UIParent child — so the node light, the fishing bobber's icon
+-- included, vanished together with the action bars. On the holder nothing
+-- fades it but Gather Labels itself. Without a WorldFrame it falls back to
+-- UIParent, as before.
+local glowHolder
+local function SyncGlowHolder()
+  if not glowHolder then return end
+  local world = rawget(_G, "WorldFrame")
+  local ws = world and world.GetEffectiveScale and world:GetEffectiveScale()
+  local us = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
+  if ws and ws > 0 and us then glowHolder:SetScale(us / ws) end
+end
+local function GlowParent()
+  if glowHolder then return glowHolder end
+  local world = rawget(_G, "WorldFrame")
+  if not world then return UIParent end
+  glowHolder = CreateFrame("Frame", "GatherLabelsGlowHolder", world)
+  glowHolder:SetAllPoints(UIParent)
+  SyncGlowHolder()
+  glowHolder:Show()
+  return glowHolder
+end
+
+local glow = CreateFrame("Frame", "GatherLabelsGlow", GlowParent())
 glow:SetSize(128, 128)
 glow:SetFrameStrata("BACKGROUND")
 glow:EnableMouse(false)
@@ -1252,6 +1280,7 @@ end
 
 -- Put the light on the plate (or move it), in the right colour and strength.
 local function Show(plate, state)
+  SyncGlowHolder()
   local db = ns.db
   local fresh = not glow:IsShown()
   if target.plate ~= plate or fresh then
@@ -1348,6 +1377,7 @@ end
 local poolAt = { anchor = nil, name = nil, dim = false }
 
 function ShowPool()
+  SyncGlowHolder()
   local db = ns.db
   if preview or target.kind or not poolAt.anchor or not Allowed()
       or (db.glowKinds and db.glowKinds.fish == false) then
@@ -1436,6 +1466,7 @@ end
 local previewToken = 0
 local SAMPLE = { herb = "Peacebloom", ore = "Copper Vein", skin = "Timber Wolf", treasure = "Battered Chest", fish = "Oily Blackmouth School", bobber = "Fishing Bobber" }
 function ns.GlowPreview(kind)
+  SyncGlowHolder()
   if not ns.db then return end
   previewToken = previewToken + 1
   local token = previewToken
