@@ -139,11 +139,27 @@ panel.pauseBtn:SetScript("OnClick", function()
 end)
 ns.Skin.Tip(panel.pauseBtn, "Pause / Resume", "Pause the session clock so breaks don't lower your hourly rates. Gathering resumes automatically.")
 
+local RecalcValue
+local resetConfirm
 panel.reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 panel.reset:SetSize(46, 18)
 panel.reset:SetPoint("RIGHT", panel.pauseBtn, "LEFT", -2, 0)
 panel.reset:SetText("Reset")
-panel.reset:SetScript("OnClick", function() ns.ResetSession() end)
+ns.Skin.Tip(panel.reset, "Reset session", "Clears session timer, node counts and loot list. Asks to confirm if you have gathered anything.")
+panel.reset:SetScript("OnClick", function()
+  if not session or not Started() then
+    ns.ResetSession()
+    return
+  end
+  if not resetConfirm then
+    resetConfirm = ns.Skin.ConfirmDialog("GatherLabelsResetConfirm", "Reset Session?", "Reset", {
+      danger = true, cancelText = "Keep", width = 350, height = 134,
+    })
+  end
+  local totalVal = RecalcValue() or 0
+  resetConfirm:Ask(string.format("Clear |cffffffff%d|r nodes, |cffffffff%d|r fish, and %s from this session?",
+    session.nodes or 0, session.catches or 0, FormatMoney(totalVal, true)), ns.ResetSession)
+end)
 
 local function Line(anchor, offset)
   local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -156,12 +172,40 @@ panel.time = Line(panel.title, -12)
 panel.nodes = Line(panel.time)
 panel.value = Line(panel.nodes)
 
+local function LootRowOnEnter(self)
+  if not GameTooltip or not self._itemID then return end
+  GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+  local qHex = QUALITY[self._itemQuality or 1] or "ffffff"
+  GameTooltip:SetText("|cff" .. qHex .. (self._itemName or "?") .. "|r", 1, 1, 1)
+  local count = self._itemCount or 1
+  GameTooltip:AddDoubleLine("Gathered", tostring(count), 0.72, 0.67, 0.56, 1, 1, 1)
+  local unitPrice, fromAuction = ItemPrice(self._itemID)
+  if unitPrice and unitPrice > 0 then
+    local stackVal = unitPrice * count
+    local srcLabel = fromAuction and " (AH)" or " (vendor)"
+    GameTooltip:AddDoubleLine("Unit price" .. srcLabel, FormatMoney(unitPrice, true), 0.72, 0.67, 0.56, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Stack value", FormatMoney(stackVal, true), 0.72, 0.67, 0.56, 1, 1, 1)
+    local totalVal = RecalcValue() or 0
+    if totalVal > 0 then
+      local pct = math.floor(stackVal / totalVal * 100 + 0.5)
+      GameTooltip:AddDoubleLine("Share of session", pct .. "%", 0.72, 0.67, 0.56, 1, 1, 1)
+    end
+  end
+  GameTooltip:Show()
+end
+local function LootRowOnLeave()
+  if GameTooltip then GameTooltip:Hide() end
+end
+
 panel.rows = {}
 local function GetLootRow(i)
   local row = panel.rows[i]
   if row then return row end
   row = CreateFrame("Frame", nil, panel)
   row:SetHeight(16)
+  row:EnableMouse(true)
+  row:SetScript("OnEnter", LootRowOnEnter)
+  row:SetScript("OnLeave", LootRowOnLeave)
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(15, 15)
   row.icon:SetPoint("LEFT")
@@ -175,6 +219,13 @@ local function GetLootRow(i)
   return row
 end
 panel.more = Line(panel.value)
+local Refresh -- forward declaration for scrollbar callback
+panel.scrollBar = ns.Skin.ScrollBar(panel, 80, function(nextOff)
+  scrollOffset = nextOff
+  Refresh()
+end)
+panel.scrollBar:SetPoint("TOPRIGHT", panel.value, "BOTTOMRIGHT", 0, -6)
+panel.scrollBar:SetPoint("RIGHT", panel, "RIGHT", -6, 0)
 
 -- Subtle brass corner resize handle (hidden in compact 1-line mode).
 panel.resizeBtn = CreateFrame("Button", nil, panel)
@@ -239,7 +290,7 @@ panel:SetScript("OnEnter", function(self)
 end)
 panel:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
-local function RecalcValue()
+RecalcValue = function()
   if valueVersion ~= lootVersion or GetTime() - valueTime > 60 then
     valueTotal, valueAuction = 0, false
     for id, item in pairs(session.loot) do
@@ -276,7 +327,7 @@ local function RefreshClock()
   if compact then
     local summary
     if paused then
-      summary = "|cffffb020Paused|r  \194\183  " .. (session.nodes + session.catches) .. " total"
+      summary = "|cffffb020Paused|r  \194\183  " .. Duration(elapsed) .. "  \194\183  " .. (session.nodes + session.catches)
     elseif elapsed >= 60 and Started() then
       local rate = math.floor((session.nodes + session.catches) / hours + 0.5)
       summary = string.format("|cffffffff%d/h|r", rate)
@@ -324,12 +375,17 @@ local function RefreshClock()
   end
   SetIfChanged(panel.nodes, "_txt", nodes)
 
-  local value = "Value: " .. FormatMoney(total) .. (auction and " |cffaaaaaa(auction)|r" or " |cffaaaaaa(vendor)|r")
-  if elapsed >= 60 and total > 0 then value = value .. "\n" .. FormatMoney(total / hours) .. " |cffaaaaaaan hour|r" end
+  local value
+  if not Started() and total == 0 then
+    value = "Value: |cffaaaaaa\226\128\148|r"
+  else
+    value = "Value: " .. FormatMoney(total) .. (auction and " |cffaaaaaa(auction)|r" or " |cffaaaaaa(vendor)|r")
+    if elapsed >= 60 and total > 0 then value = value .. "\n" .. FormatMoney(total / hours) .. " |cffaaaaaaan hour|r" end
+  end
   SetIfChanged(panel.value, "_txt", value)
 end
 
-local function Refresh()
+Refresh = function()
   if not panel:IsShown() or not session then return end
   local compact = ns.db and ns.db.trackerCompact and true or false
 
@@ -354,7 +410,8 @@ local function Refresh()
     for _, row in ipairs(panel.rows) do
       if row:IsShown() then row:Hide() end
     end
-    panel.title:SetWidth(curW - 74)
+    if panel.scrollBar then panel.scrollBar:Hide() end
+    panel.title:SetWidth(math.max(90, curW - 84))
     RefreshClock()
     panel:SetHeight(32)
     return
@@ -395,13 +452,17 @@ local function Refresh()
   local maxOffset = math.max(0, #items - maxVisible)
   scrollOffset = math.min(math.max(scrollOffset, 0), maxOffset)
 
-  local rowW = curW - 26
+  local rowW = curW - (#items > maxVisible and 34 or 26)
   local shown = math.min(#items - scrollOffset, maxVisible)
   if shown < 0 then shown = 0 end
 
   for i = 1, shown do
     local entry = items[scrollOffset + i]
     local row = GetLootRow(i)
+    row._itemID = entry.id
+    row._itemCount = entry.item.count
+    row._itemName = entry.item.name
+    row._itemQuality = entry.item.quality
     if row._w ~= rowW then
       row._w = rowW
       row:SetWidth(rowW)
@@ -436,6 +497,10 @@ local function Refresh()
     and string.format("%d-%d of %d (scroll)", scrollOffset + 1, scrollOffset + shown, #items)
     or ""
   SetIfChanged(panel.more, "_txt", moreText)
+  if panel.scrollBar then
+    panel.scrollBar:SetTrackHeight(math.max(24, shown * ROW_HEIGHT))
+    panel.scrollBar:Sync(scrollOffset, maxVisible, #items)
+  end
 
   if not sizing and not customSize then
     local wantH = headerH + shown * ROW_HEIGHT + (#items > maxVisible and 14 or 0)
@@ -481,6 +546,9 @@ panel:HookScript("OnHide", function()
   if sizing then
     sizing = false
     panel:StopMovingOrSizing()
+  end
+  if resetConfirm and resetConfirm:IsShown() then
+    resetConfirm:Hide()
   end
 end)
 
