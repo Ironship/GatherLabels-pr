@@ -137,6 +137,7 @@ local DEFAULTS = {
   routeAutoAdvance = true, -- auto-advance past skipped/passed stops or when gathering nearby
   routeArriveRadius = 25,  -- yards: how close counts as arriving at a farming route stop
   routeMapPin = true,      -- keep Blizzard's Map Pin on the active farming route stop
+  arrowLocked = false,     -- lock route arrow position against accidental dragging
   -- Transparent center-screen Farm HUD (Hud.lua) - off by default
   hudEnabled = false,
   hudSize = 260,    -- diameter in px (160..420)
@@ -1123,6 +1124,16 @@ local function FindSpot(cells, x, y, category)
   return best, bestKey, bestIndex
 end
 
+-- Read-only existence check sharing FindSpot & MERGE radius (used by Sync dry-run preview).
+function ns.HasSpotAt(continent, x, y, category, name)
+  local cells = ns.db and ns.db.spots and ns.db.spots[continent]
+  if not cells then return false end
+  local spot = FindSpot(cells, x, y, category)
+  if not spot then return false end
+  if name then return spot.n and spot.n[name] ~= nil or false end
+  return true
+end
+
 local function Insert(cells, spot)
   local key = ns.CellKey(spot.x, spot.y)
   cells[key] = cells[key] or {}
@@ -1834,6 +1845,8 @@ function ns.Set(key, value)
   if (key == "worldMark" or key == "routeMapPin") and ns.WorldMarkChanged then ns.WorldMarkChanged() end
   if (key == "shineRange" or key == "shineAnim") and ns.SparkleChanged then ns.SparkleChanged() end
   if (key:find("^glow") or key == "showValue") and ns.GlowChanged then ns.GlowChanged(key) end
+  if (key == "enabled" or key == "hudEnabled" or key == "autoShine") and ns.RefreshMinimapButton then ns.RefreshMinimapButton() end
+  if key == "arrowLocked" and ns.RefreshRouteArrow then ns.RefreshRouteArrow() end
 end
 
 function ns.SetNameShown(name, on)
@@ -1906,6 +1919,9 @@ SlashCmdList.GATHERLABELS = function(msg)
     if ns.SkipRouteStop then ns.SkipRouteStop() end
   elseif msg == "reverse" then
     if ns.ReverseRoute then ns.ReverseRoute() end
+  elseif msg == "lock" then
+    ns.Set("arrowLocked", not ns.db.arrowLocked)
+    ns.Print(ns.db.arrowLocked and "Route arrow locked." or "Route arrow unlocked.")
   elseif msg == "zone" then
     if ns.ShowZoneTab then ns.ShowZoneTab() end
   elseif msg == "map" then
@@ -1957,7 +1973,7 @@ SlashCmdList.GATHERLABELS = function(msg)
     ns.Print("/glabels opens Settings. /glabels on|off shows or hides the icons. "
       .. "/glabels minimap shows or hides the minimap button. "
       .. "/glabels zone shows herbs, ore and fish in this zone. "
-      .. "/glabels route starts a farming route in this zone, /glabels stop ends it, /glabels skip or reverse adjusts it. "
+      .. "/glabels route starts a farming route in this zone, /glabels stop ends it, /glabels skip or reverse adjusts it, /glabels lock locks the arrow. "
       .. "/glabels hud toggles the transparent center-screen Farm HUD. "
       .. "/glabels session shows or hides the session tracker, /glabels reset starts a new session. "
       .. "/glabels export or /glabels import opens spot backup and sharing. "

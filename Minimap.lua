@@ -9,9 +9,23 @@ local button
 
 local function UpdatePosition()
   local angle = math.rad(GatherLabelsDB.minimapAngle or 200)
-  local radius = Minimap:GetWidth() / 2 + 5
+  local radius = (Minimap:GetWidth() / 2) + 5
+  local dx, dy = math.cos(angle) * radius, math.sin(angle) * radius
+  if GetMinimapShape and GetMinimapShape() == "SQUARE" then
+    local m = math.max(math.abs(dx), math.abs(dy))
+    if m > 0 then
+      dx, dy = dx / m * radius, dy / m * radius
+    end
+  end
   button:ClearAllPoints()
-  button:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+  button:SetPoint("CENTER", Minimap, "CENTER", dx, dy)
+end
+
+function ns.RefreshMinimapButton()
+  if not button or not button.icon then return end
+  local on = not ns.db or ns.db.enabled ~= false
+  if button.icon.SetDesaturated then button.icon:SetDesaturated(not on) end
+  button.icon:SetAlpha(on and 1 or 0.6)
 end
 
 local function OnClick(_, mouseButton)
@@ -50,6 +64,10 @@ local function DragOnUpdate()
   local scale = Minimap:GetEffectiveScale()
   GatherLabelsDB.minimapAngle = math.deg(math.atan2(py / scale - my, px / scale - mx))
   UpdatePosition()
+  ns.RefreshMinimapButton()
+  if Minimap and Minimap.HookScript then
+    pcall(Minimap.HookScript, Minimap, "OnSizeChanged", UpdatePosition)
+  end
 end
 
 local fishParts = {}
@@ -73,6 +91,7 @@ local function Build()
   icon:SetTexture(ICON)
   icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
   icon:SetPoint("TOPLEFT", 7, -6)
+  button.icon = icon
 
   local border = button:CreateTexture(nil, "OVERLAY")
   border:SetSize(53, 53)
@@ -88,6 +107,10 @@ local function Build()
       { "Ctrl-click", "Farm HUD on or off" },
       { "Drag", "Move this button" },
     })
+    local iconsTxt = (ns.db and ns.db.enabled) and "|cff40e040ON|r" or "|cffff6060OFF|r"
+    local hudTxt = (ns.db and ns.db.hudEnabled) and "|cff40e040ON|r" or "|cffaaaaaaOFF|r"
+    local routeTxt = (ns.RouteActive and ns.RouteActive()) and "|cffffd100ON|r" or "|cffaaaaaaOFF|r"
+    GameTooltip:AddLine("Icons: " .. iconsTxt .. "  \194\183  HUD: " .. hudTxt .. "  \194\183  Route: " .. routeTxt, 0.85, 0.85, 0.85)
     local mapID = ns.ZoneMap and ns.ZoneMap()
     local z = mapID and ns.ZONE_DATA and ns.ZONE_DATA[mapID]
     if z then
@@ -115,11 +138,19 @@ local function Build()
         end
         if #z.fish > maxFish then
           nf = nf + 1
-          fishParts[nf] = "|cffaaaaaa+" .. (#z.fish - maxFish) .. " more|r"
+          fishParts[nf] = "|cffaaaaaa+" .. (#z.fish - maxFish) .. " more (see Zone Guide)|r"
         end
       end
       if nf > 0 then
         GameTooltip:AddLine("|cffffd100Fish:|r " .. table.concat(fishParts, ", ", 1, nf), 0.82, 0.82, 0.82, true)
+      end
+      if ns.FishingSkillInfo then
+        local need, have, color, skillName = ns.FishingSkillInfo()
+        if need then
+          local fishLine = "|cffffd100" .. (skillName or "Fishing") .. ":|r |cff" .. color .. need .. "|r"
+          if have then fishLine = fishLine .. " |cffaaaaaa(you have " .. have .. ")|r" end
+          GameTooltip:AddLine(fishLine, 0.82, 0.82, 0.82)
+        end
       end
       GameTooltip:Show()
     end
@@ -133,6 +164,10 @@ local function Build()
   button:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
 
   UpdatePosition()
+  ns.RefreshMinimapButton()
+  if Minimap and Minimap.HookScript then
+    pcall(Minimap.HookScript, Minimap, "OnSizeChanged", UpdatePosition)
+  end
 end
 
 function ns.SetMinimapShown(on)

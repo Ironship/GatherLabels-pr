@@ -498,6 +498,7 @@ function S.Check(parent, text, help, onClick, tip, helpWidth)
   end
   Tip(c, tip and text, tip)
   c:SetScript("OnClick", function(self)
+    if self._skinEnabled == false then return end
     local on = self:GetChecked() and true or false
     Sound(on and "IG_MAINMENU_OPTION_CHECKBOX_ON" or "IG_MAINMENU_OPTION_CHECKBOX_OFF")
     onClick(on)
@@ -555,7 +556,7 @@ function S.Slider(parent, text, width, minV, maxV, step, format, onValue)
   s:SetScript("OnValueChanged", function(self, v)
     v = Round(v)
     self.value:SetText(format(v))
-    if not self.syncing then onValue(v) end
+    if not self.syncing and not self._disabled then onValue(v) end
   end)
   function s:Sync(v)
     self.syncing = true
@@ -563,7 +564,151 @@ function S.Slider(parent, text, width, minV, maxV, step, format, onValue)
     self.syncing = false
     self.value:SetText(format(Round(v)))
   end
+  s._isSlider = true
   return s
+end
+
+-- True disabled state for checks, buttons, and sliders (keeps hover tooltips working).
+function S.SetControlEnabled(ctrl, on)
+  if not ctrl then return end
+  on = on and true or false
+  if ctrl._skinEnabled == on then return end
+  ctrl._skinEnabled = on
+  ctrl._disabled = not on
+  if ctrl.SetEnabled then
+    ctrl:SetEnabled(on)
+  elseif on and ctrl.Enable then
+    ctrl:Enable()
+  elseif not on and ctrl.Disable then
+    ctrl:Disable()
+  end
+  if ctrl._isSlider and not ctrl.SetEnabled and ctrl.EnableMouse then
+    ctrl:EnableMouse(on)
+  end
+  ctrl:SetAlpha(on and 1 or 0.45)
+end
+
+-- Destructive action button tinted subtle warning red with a thin red edge.
+local DANGER_EDGE = { 0.78, 0.25, 0.22 }
+function S.DangerButton(parent, text, width, tipTitle, tip)
+  local b = S.Button(parent, text, width, tipTitle, tip)
+  local fs = b.GetFontString and b:GetFontString()
+  if fs and fs.SetTextColor then fs:SetTextColor(1, 0.52, 0.48) end
+  S.Trim(b, 0.75, "OVERLAY", DANGER_EDGE)
+  return b
+end
+
+-- Slim brass vertical scrollbar with proportional draggable thumb & click-to-jump track.
+function S.ScrollBar(parent, trackHeight, onOffsetChanged)
+  local bar = CreateFrame("Frame", nil, parent)
+  bar:SetWidth(8)
+  bar:SetHeight(trackHeight)
+  bar:EnableMouse(true)
+
+  local track = bar:CreateTexture(nil, "BACKGROUND")
+  track:SetPoint("TOP", 0, 0)
+  track:SetPoint("BOTTOM", 0, 0)
+  track:SetWidth(4)
+  track:SetColorTexture(0.08, 0.06, 0.04, 0.85)
+
+  local thumb = CreateFrame("Button", nil, bar)
+  thumb:SetWidth(6)
+  thumb:SetHeight(24)
+  thumb:SetPoint("TOP", bar, "TOP", 0, 0)
+  thumb.tex = thumb:CreateTexture(nil, "ARTWORK")
+  thumb.tex:SetAllPoints()
+  thumb.tex:SetColorTexture(S.EDGE[1], S.EDGE[2], S.EDGE[3], 0.88)
+
+  local function PaintThumb(bright)
+    if bright then
+      thumb.tex:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 1)
+    else
+      thumb.tex:SetColorTexture(S.EDGE[1], S.EDGE[2], S.EDGE[3], 0.88)
+    end
+  end
+  thumb:SetScript("OnEnter", function() PaintThumb(true) end)
+  thumb:SetScript("OnLeave", function() if not bar._dragging then PaintThumb(false) end end)
+
+  bar._offset, bar._visible, bar._total, bar._thumbH, bar._trackH = -1, -1, -1, 24, trackHeight
+
+  local function ApplyJumpFromCursor()
+    local total, visible = bar._total, bar._visible
+    if total <= visible then return end
+    local maxOffset = total - visible
+    local th = bar._trackH
+    local thumbH = bar._thumbH
+    local travel = math.max(1, th - thumbH)
+    local top = bar.GetTop and bar:GetTop()
+    local scale = bar.GetEffectiveScale and bar:GetEffectiveScale() or 1
+    local _, cy = 0, 0
+    if GetCursorPosition then _, cy = GetCursorPosition() end
+    if not top or scale <= 0 then return end
+    local relY = top - (cy / scale) - (thumbH * 0.5)
+    local frac = math.max(0, math.min(1, relY / travel))
+    local nextOff = math.floor(frac * maxOffset + 0.5)
+    if nextOff ~= bar._offset and onOffsetChanged then
+      onOffsetChanged(nextOff)
+    end
+  end
+
+  thumb:SetScript("OnMouseDown", function(_, button)
+    if button ~= "LeftButton" then return end
+    bar._dragging = true
+    PaintThumb(true)
+    bar:SetScript("OnUpdate", function() ApplyJumpFromCursor() end)
+  end)
+  thumb:SetScript("OnMouseUp", function()
+    if bar._dragging then
+      bar._dragging = false
+      bar:SetScript("OnUpdate", nil)
+      PaintThumb(false)
+    end
+  end)
+  bar:SetScript("OnMouseDown", function(_, button)
+    if button == "LeftButton" then ApplyJumpFromCursor() end
+  end)
+  bar:HookScript("OnHide", function()
+    if bar._dragging then
+      bar._dragging = false
+      bar:SetScript("OnUpdate", nil)
+      PaintThumb(false)
+    end
+  end)
+
+  function bar:SetTrackHeight(h)
+    h = math.max(24, math.floor(h + 0.5))
+    if self._trackH == h then return end
+    self._trackH = h
+    self:SetHeight(h)
+    self._total = -1 -- force reposition on next Sync
+  end
+
+  function bar:Sync(offset, visibleRows, totalItems)
+    totalItems = totalItems or 0
+    visibleRows = math.max(1, visibleRows or 1)
+    offset = math.max(0, math.min(math.max(0, totalItems - visibleRows), offset or 0))
+    if self._offset == offset and self._visible == visibleRows and self._total == totalItems then
+      return
+    end
+    self._offset, self._visible, self._total = offset, visibleRows, totalItems
+    if totalItems <= visibleRows then
+      if self:IsShown() then self:Hide() end
+      return
+    end
+    if not self:IsShown() then self:Show() end
+    local th = self._trackH
+    local thumbH = math.max(20, math.min(th, math.floor(th * visibleRows / totalItems + 0.5)))
+    self._thumbH = thumbH
+    thumb:SetHeight(thumbH)
+    local travel = math.max(0, th - thumbH)
+    local maxOffset = math.max(1, totalItems - visibleRows)
+    local y = -math.floor(travel * (offset / maxOffset) + 0.5)
+    thumb:ClearAllPoints()
+    thumb:SetPoint("TOP", self, "TOP", 0, y)
+  end
+
+  bar:Hide()
+  return bar
 end
 
 -- Text box with a hint shown while it's empty. Enter calls onEnter(text).
@@ -706,6 +851,45 @@ function S.Dialog(name, width, height, title, opts)
   return f
 end
 
+-- Taint-safe confirmation dialog built on S.Dialog (no UISpecialFrames).
+function S.ConfirmDialog(name, title, confirmText, opts)
+  opts = opts or {}
+  local dlg = S.Dialog(name, opts.width or 360, opts.height or 132, title, {
+    offsetY = opts.offsetY or 40, movable = false, closeButton = false,
+  })
+  local msgTop = title and -40 or -18
+  local msg = S.Label(dlg, "", "GameFontHighlight")
+  msg:SetPoint("TOPLEFT", 16, msgTop)
+  msg:SetPoint("TOPRIGHT", -16, msgTop)
+  msg:SetJustifyH("CENTER")
+  msg:SetWordWrap(true)
+  dlg.msg = msg
+
+  local makeBtn = opts.danger and S.DangerButton or S.Button
+  local yes = makeBtn(dlg, confirmText or (YES or "Yes"), 104)
+  yes:SetPoint("BOTTOMLEFT", dlg, "BOTTOM", 6, 14)
+  yes:SetScript("OnClick", function()
+    local cb = dlg._onConfirm
+    dlg._onConfirm = nil
+    dlg:Hide()
+    if cb then cb() end
+  end)
+  local no = S.Button(dlg, opts.cancelText or (CANCEL or "Cancel"), 96)
+  no:SetPoint("BOTTOMRIGHT", dlg, "BOTTOM", -6, 14)
+  no:SetScript("OnClick", function()
+    dlg._onConfirm = nil
+    dlg:Hide()
+  end)
+  dlg.confirmButton, dlg.cancelButton = yes, no
+
+  function dlg:Ask(message, onConfirm)
+    self.msg:SetText(message or "")
+    self._onConfirm = onConfirm
+    self:Show()
+  end
+  return dlg
+end
+
 ------------------------------------------------------------------------
 -- Tabs under a window
 ------------------------------------------------------------------------
@@ -722,7 +906,7 @@ function S.Tabs(frame, labels, onSelect)
       if ok and t then tab = t else real = false end
     end
     if not tab then
-      tab = S.Button(frame, text, 130)
+      tab = S.Button(frame, text, math.max(54, #text * 7 + 20))
       if i > 1 then tab:SetPoint("LEFT", frame.skinTabs[i - 1], "RIGHT", 4, 0) end
     end
     tab:SetID(i)
@@ -731,7 +915,11 @@ function S.Tabs(frame, labels, onSelect)
       Sound("IG_CHARACTER_INFO_TAB")
       onSelect(i)
     end)
-    if i == 1 then tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 12, 2) end
+    if i == 1 then
+      tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 12, 2)
+    elseif real and tab.GetNumPoints and tab:GetNumPoints() == 0 then
+      tab:SetPoint("LEFT", frame.skinTabs[i - 1], "RIGHT", -14, 0)
+    end
     frame.skinTabs[i] = tab
   end
   frame.realTabs = real and true or false

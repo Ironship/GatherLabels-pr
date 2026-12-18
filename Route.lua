@@ -28,7 +28,7 @@ end
 ---------------------------------------------------------------------------
 
 local arrow = CreateFrame("Frame", "GatherLabelsArrow", UIParent)
-arrow:SetSize(140, 110)
+arrow:SetSize(184, 134)
 arrow:SetFrameStrata("HIGH")
 arrow:SetMovable(true)
 arrow:SetClampedToScreen(true)
@@ -41,14 +41,83 @@ arrow.pointer:SetTexture("Interface\\Minimap\\MinimapArrow")
 arrow.pointer:SetSize(56, 56)
 arrow.pointer:SetPoint("TOP", 0, 0)
 
+arrow.name = arrow:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+arrow.name:SetWidth(156)
+arrow.name:SetWordWrap(false)
+arrow.name:SetJustifyH("CENTER")
+arrow.name:SetPoint("TOP", arrow.pointer, "BOTTOM", 8, -2)
+
 arrow.icon = arrow:CreateTexture(nil, "ARTWORK")
 arrow.icon:SetSize(16, 16)
 arrow.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-arrow.name = arrow:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-arrow.name:SetPoint("TOP", arrow.pointer, "BOTTOM", 9, -2)
 arrow.icon:SetPoint("RIGHT", arrow.name, "LEFT", -4, 0)
+
 arrow.info = arrow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-arrow.info:SetPoint("TOP", arrow.name, "BOTTOM", -9, -2)
+arrow.info:SetWidth(176)
+arrow.info:SetWordWrap(false)
+arrow.info:SetJustifyH("CENTER")
+arrow.info:SetPoint("TOP", arrow.pointer, "BOTTOM", 0, -18)
+
+-- Subtle hover action bar (hidden until hovering the arrow or bar).
+local controls = CreateFrame("Frame", nil, arrow)
+controls:SetSize(172, 20)
+controls:SetPoint("TOP", arrow.info, "BOTTOM", 0, -4)
+controls:EnableMouse(true)
+controls:Hide()
+arrow.controls = controls
+
+local function ArrowLeaveCheck()
+  if not arrow:IsMouseOver() and not controls:IsMouseOver() then
+    controls:Hide()
+  end
+  if GameTooltip then GameTooltip:Hide() end
+end
+
+local function MakeArrowBtn(label, width, onClick, tipTitle, tipText)
+  local b = ns.Skin.Button(controls, label, width, tipTitle, tipText)
+  b:SetHeight(18)
+  b:SetScript("OnClick", onClick)
+  b:HookScript("OnEnter", function() controls:Show() end)
+  b:HookScript("OnLeave", ArrowLeaveCheck)
+  return b
+end
+
+arrow.skipBtn = MakeArrowBtn("Skip", 38, function() ns.SkipRouteStop() end, "Skip stop", "Advance to the next stop on the route.")
+arrow.revBtn = MakeArrowBtn("Rev", 36, function() ns.ReverseRoute() end, "Reverse loop", "Reverse the route direction.")
+arrow.lockBtn = MakeArrowBtn("Lock", 44, function()
+  if ns.db then ns.Set("arrowLocked", not ns.db.arrowLocked) end
+end, "Lock arrow", "Prevent accidentally dragging the route arrow.")
+arrow.stopBtn = MakeArrowBtn("Stop", 40, function()
+  if route then ns.StopRoute() else ns.ClearTarget() end
+end, "Stop / Hide", "Stop the active route or hide the arrow.")
+
+local function LayoutArrowControls()
+  local hasRoute = route ~= nil
+  arrow.skipBtn:SetShown(hasRoute)
+  arrow.revBtn:SetShown(hasRoute)
+  arrow.stopBtn:SetText(hasRoute and "Stop" or "Hide")
+  arrow.lockBtn:SetText((ns.db and ns.db.arrowLocked) and "Unlock" or "Lock")
+  arrow.skipBtn:ClearAllPoints()
+  arrow.revBtn:ClearAllPoints()
+  arrow.lockBtn:ClearAllPoints()
+  arrow.stopBtn:ClearAllPoints()
+  if hasRoute then
+    arrow.skipBtn:SetPoint("LEFT", controls, "LEFT", 4, 0)
+    arrow.revBtn:SetPoint("LEFT", arrow.skipBtn, "RIGHT", 4, 0)
+    arrow.lockBtn:SetPoint("LEFT", arrow.revBtn, "RIGHT", 4, 0)
+    arrow.stopBtn:SetPoint("LEFT", arrow.lockBtn, "RIGHT", 4, 0)
+  else
+    arrow.lockBtn:SetPoint("RIGHT", controls, "CENTER", -2, 0)
+    arrow.stopBtn:SetPoint("LEFT", controls, "CENTER", 2, 0)
+  end
+end
+
+function ns.RefreshRouteArrow()
+  LayoutArrowControls()
+end
+
+controls:SetScript("OnEnter", function() controls:Show() end)
+controls:SetScript("OnLeave", ArrowLeaveCheck)
 
 local function PlaceArrow()
   arrow:ClearAllPoints()
@@ -60,7 +129,10 @@ local function PlaceArrow()
   end
 end
 
-arrow:SetScript("OnDragStart", arrow.StartMoving)
+arrow:SetScript("OnDragStart", function(self)
+  if ns.db and ns.db.arrowLocked then return end
+  self:StartMoving()
+end)
 arrow:SetScript("OnDragStop", function(self)
   self:StopMovingOrSizing()
   local point, _, _, x, y = self:GetPoint(1)
@@ -78,17 +150,26 @@ arrow:SetScript("OnMouseUp", function(_, button)
   end
 end)
 arrow:SetScript("OnEnter", function(self)
+  LayoutArrowControls()
+  controls:Show()
+  local locked = ns.db and ns.db.arrowLocked
   local lines = {
     { "Right-click", route and "Stop the farming route" or "Hide the arrow" },
-    { "Drag", "Move the arrow" },
+    { "Drag", locked and "Locked (unlock below or /glabels lock)" or "Move the arrow" },
   }
   if route then
     lines[#lines + 1] = { "Shift-click", "Skip to next stop" }
     lines[#lines + 1] = { "Ctrl-click", "Reverse loop direction" }
   end
+  if GetBindingKey then
+    local kRoute = GetBindingKey("GATHERLABELS_ROUTE")
+    local kSkip = GetBindingKey("GATHERLABELS_SKIP")
+    if kRoute then lines[#lines + 1] = { kRoute, "Toggle farming route" } end
+    if kSkip then lines[#lines + 1] = { kSkip, "Skip to next stop" } end
+  end
   ns.Skin.ClickTip(self, "Gather Labels", lines, "ANCHOR_BOTTOM")
 end)
-arrow:SetScript("OnLeave", function() GameTooltip:Hide() end)
+arrow:SetScript("OnLeave", ArrowLeaveCheck)
 
 local function WantsRoutePin(t)
   return t and t.isRoute and (not ns.db or ns.db.routeMapPin ~= false) and true or false
@@ -117,6 +198,7 @@ function ns.SetTarget(x, y, name, cave, isRoute, mapID)
   arrow._alpha = nil
   arrow._rot = nil
   wait = 0
+  LayoutArrowControls()
   arrow:Show()
   SyncDriver()
   if ns.MarkInWorld then
@@ -391,7 +473,7 @@ end
 function ns.StartRoute(recalcCount)
   if ns.db and ns.db.routeEnabled == false then
     if not recalcCount then
-      ns.Print("Farming routes are disabled. Enable them in the Map tab to start a route.")
+      ns.Print("Farming routes are disabled. Enable them in the Farming Route section to start a route.")
     end
     return
   end
@@ -406,6 +488,7 @@ function ns.StartRoute(recalcCount)
   local stops = {}
   local skipCaves = ns.db and ns.db.routeSkipCaves
   local perZone = not ns.db or ns.db.routePerZone ~= false
+  local skips = 0
   if ns.db.spots[continent] then
     local zoneID = mapID and (ZoneForMap(mapID) or mapID) or nil
     local zInfo = zoneID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(zoneID)
@@ -413,7 +496,9 @@ function ns.StartRoute(recalcCount)
     if parentMapID == 0 then parentMapID = nil end
     local bounds = perZone and mapID and ns.ZoneWorldBounds and ns.ZoneWorldBounds(mapID)
     ns.ForEachSpotInBounds(continent, bounds, function(spot)
-      if not (skipCaves and spot.cave) then
+      if skipCaves and spot.cave then
+        if ns.ShownName(spot) then skips = skips + 1 end
+      else
         local name = ns.ShownName(spot)
         if name and InZoneFast(continent, mapID, zoneID, parentMapID, spot.x, spot.y, spot, perZone) then
           stops[#stops + 1] = { x = spot.x, y = spot.y, name = name, cave = spot.cave, spot = spot }
@@ -440,13 +525,14 @@ function ns.StartRoute(recalcCount)
     closestNextDist = math.huge,
   }
   PointArrowAtStop()
+  local caveNote = skips > 0 and string.format(" (%d cave spot%s skipped)", skips, skips == 1 and "" or "s") or ""
   if recalcCount then
-    ns.Print(string.format("Route recalculated (+%d new spots found, now %d stops, ~%d yd).",
-      recalcCount, #stops, math.floor(RouteLength(stops) + 0.5)))
+    ns.Print(string.format("Route recalculated (+%d new spots found, now %d stops, ~%d yd)%s.",
+      recalcCount, #stops, math.floor(RouteLength(stops) + 0.5), caveNote))
   else
     local mode = (ns.db and ns.db.routeByValue) and " (AH value priority)" or ""
-    ns.Print(string.format("Farming route%s: %d stops, about %d yards a lap. Follow the arrow; right-click to stop, Shift-click to skip.",
-      mode, #stops, math.floor(RouteLength(stops) + 0.5)))
+    ns.Print(string.format("Farming route%s: %d stops, about %d yards a lap%s. Follow the arrow; hover for controls.",
+      mode, #stops, math.floor(RouteLength(stops) + 0.5), caveNote))
   end
   NotifyRouteChanged()
 end
@@ -788,20 +874,33 @@ local function DriverOnUpdate(_, elapsed)
   local now = GetTime()
   if arrow.textAt and now - arrow.textAt < 0.25 then return end
   arrow.textAt = now
-  local text = string.format("%d yards", math.floor(dist + 0.5))
+  local text = string.format("%d yd", math.floor(dist + 0.5))
   -- Forever: the minimap says whether the node is above or below you.
   local live = ns.liveContinent == continent and ns.liveDots
   if live then
     for i = 1, #live do
       local dot = live[i]
       if dot.level and (dot.x - target.x) ^ 2 + (dot.y - target.y) ^ 2 < 225 then
-        text = text .. (dot.level == "above" and ", above you" or ", below you")
+        text = text .. (dot.level == "above" and " (above)" or " (below)")
         break
       end
     end
   end
-  if target.cave then text = text .. ", in a cave" end
-  if route then text = text .. string.format("   stop %d of %d", route.index, #route.stops) end
+  if target.cave then text = text .. " (cave)" end
+  if route then
+    if route._remIdx ~= route.index or route._remRev ~= route.rev then
+      local rem, stops, n = 0, route.stops, #route.stops
+      for step = 0, n - 2 do
+        local a = stops[(route.index + step - 1) % n + 1]
+        local b = stops[(route.index + step) % n + 1]
+        rem = rem + Dist(a, b)
+      end
+      route._remDist = math.floor(rem + 0.5)
+      route._remIdx = route.index
+      route._remRev = route.rev
+    end
+    text = text .. string.format("  \194\183  %d/%d (~%d yd)", route.index, #route.stops, route._remDist or 0)
+  end
   if text ~= arrow.lastText then
     arrow.lastText = text
     arrow.info:SetText(text)

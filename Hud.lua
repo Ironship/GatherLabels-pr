@@ -28,10 +28,16 @@ local driverRunning = false
 local wait = 0
 local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange
 local lastCompassShown, lastCompassFacing, lastCompassDiameter, lastHudAlpha
+local lastShownPins, lastHiddenInRange = 0, 0
 local ColorName = ns.ColorName
 local ProjectDeltaCS = ns.ProjectWorldDeltaCS
 
+function ns.HudStats()
+  return lastShownPins, lastHiddenInRange
+end
+
 local function HideHud()
+  lastShownPins = 0
   if hud and hud:IsShown() then hud:Hide() end
 end
 
@@ -413,20 +419,22 @@ local function DrawHud(continent, px, py, facing)
 
   -- Pins: live dots first (with bright yellow tracking dot), then saved spots.
   pinsUsed = 0
-  local liveCount = 0
+  local liveCount, hiddenInRange = 0, 0
   local live = ns.liveContinent == continent and ns.liveDots or nil
   local hasLive = live ~= nil and #live > 0
   if hasLive then
     for i = 1, #live do
       local dot = live[i]
-      if ns.IsDrawn and ns.IsDrawn(dot.name) then
-        local sx, sy = ProjectDeltaCS(dot.x - px, py - dot.y, cos, sin, pixelsPerYard)
-        if sx * sx + sy * sy <= edgeSq then
+      local sx, sy = ProjectDeltaCS(dot.x - px, py - dot.y, cos, sin, pixelsPerYard)
+      if sx * sx + sy * sy <= edgeSq then
+        if ns.IsDrawn and ns.IsDrawn(dot.name) then
           liveCount = liveCount + 1
           local lp = livePositions[liveCount]
           if not lp then lp = {}; livePositions[liveCount] = lp end
           lp.x, lp.y = dot.x, dot.y
           PlacePin(sx, sy, dot.name, dot.spot, 1, true, db, spacing, clusterSq)
+        else
+          hiddenInRange = hiddenInRange + 1
         end
       end
     end
@@ -460,6 +468,8 @@ local function DrawHud(continent, px, py, facing)
                     PlacePin(sx, sy, name, spot, alpha, false, db, spacing, clusterSq)
                   end
                 end
+              else
+                hiddenInRange = hiddenInRange + 1
               end
             end
           end
@@ -467,6 +477,7 @@ local function DrawHud(continent, px, py, facing)
       end
     end
   end
+  lastShownPins, lastHiddenInRange = pinsUsed, hiddenInRange
 
   if db.hudLabels then
     for i = 1, pinsUsed do
@@ -500,7 +511,7 @@ local function OnUpdate(_, elapsed)
   end
   local continent, px, py = ns.PlayerWorldPos()
   local facing = GetPlayerFacing and GetPlayerFacing()
-  if not continent or not facing then
+  if not continent or not facing or (ns.IsSecret and ns.IsSecret(facing)) then
     HideHud()
     return
   end

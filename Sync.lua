@@ -218,6 +218,72 @@ function ns.ExportSpots(zoneOnly)
   return "GL1:" .. table.concat(out, ";", 2), count
 end
 
+local function ParseImportEntry(entry)
+  local cStr, xStr, yStr, code, caveStr, nameList = entry:match("^([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),(.+)$")
+  local continent, x, y = tonumber(cStr), tonumber(xStr), tonumber(yStr)
+  local category = CODE_TO_CAT[code]
+  if not (continent and x and y and category and nameList and ns.ValidSpot(continent, x, y)) then
+    return nil
+  end
+  local names = {}
+  for rawName in nameList:gmatch("[^|]+") do
+    if #rawName > 0 and #rawName <= 80 and not rawName:find("[%c]") then
+      names[#names + 1] = ns.Canon and ns.Canon(rawName) or rawName
+    end
+  end
+  if #names == 0 then return nil end
+  local cave = (caveStr == "1") and true or nil
+  return continent, x, y, category, cave, names
+end
+
+-- Pure read-only dry-run preview (never mutates db.spots or db.learned).
+function ns.PreviewImportSpots(raw)
+  local res = { empty = false, badHeader = false, added = 0, existing = 0, invalid = 0, newNames = 0 }
+  if type(raw) ~= "string" then
+    res.empty = true
+    return res
+  end
+  local body = ns.Trim(raw)
+  if body == "" then
+    res.empty = true
+    return res
+  end
+  if body:sub(1, 4) ~= "GL1:" then
+    res.badHeader = true
+    res.invalid = 1
+    return res
+  end
+  body = body:sub(5)
+  if body == "" then
+    res.empty = true
+    return res
+  end
+  local seenNew, seenNames = {}, {}
+  for entry in body:gmatch("[^;]+") do
+    local continent, x, y, category, _, names = ParseImportEntry(entry)
+    if continent then
+      local spotAdded = false
+      for i = 1, #names do
+        local name = names[i]
+        if not ns.NODES[name] and not (ns.db and ns.db.learned and ns.db.learned[name]) and not seenNames[name] then
+          seenNames[name] = true
+          res.newNames = res.newNames + 1
+        end
+        local key = continent .. ":" .. category .. ":" .. math.floor(x / (ns.CELL or 50)) .. ":" .. math.floor(y / (ns.CELL or 50)) .. ":" .. name
+        local existsInDB = ns.HasSpotAt and ns.HasSpotAt(continent, x, y, category, name) or false
+        if not existsInDB and not seenNew[key] then
+          seenNew[key] = true
+          spotAdded = true
+        end
+      end
+      if spotAdded then res.added = res.added + 1 else res.existing = res.existing + 1 end
+    else
+      res.invalid = res.invalid + 1
+    end
+  end
+  return res
+end
+
 function ns.ImportSpots(raw)
   if type(raw) ~= "string" then return 0, 0, 0 end
   local body = ns.Trim(raw)
@@ -229,22 +295,17 @@ function ns.ImportSpots(raw)
   ns.bulkImport = true
   local ok, err = pcall(function()
     for entry in body:gmatch("[^;]+") do
-      local cStr, xStr, yStr, code, caveStr, nameList = entry:match("^([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),(.+)$")
-      local continent, x, y = tonumber(cStr), tonumber(xStr), tonumber(yStr)
-      local category = CODE_TO_CAT[code]
-      if continent and x and y and category and nameList and ns.ValidSpot(continent, x, y) then
-        local cave = (caveStr == "1") and true or nil
+      local continent, x, y, category, cave, names = ParseImportEntry(entry)
+      if continent then
         local spotAdded = false
-        for rawName in nameList:gmatch("[^|]+") do
-          if #rawName > 0 and #rawName <= 80 and not rawName:find("[%c]") then
-            local name = ns.Canon and ns.Canon(rawName) or rawName
-            if not ns.NODES[name] and not ns.db.learned[name] then
-              ns.db.learned[name] = category
-              ns.namesVersion = (ns.namesVersion or 0) + 1
-            end
-            local _, isNew = ns.AddSighting(continent, x, y, name, category, false, cave, true)
-            if isNew then spotAdded = true end
+        for i = 1, #names do
+          local name = names[i]
+          if not ns.NODES[name] and not ns.db.learned[name] then
+            ns.db.learned[name] = category
+            ns.namesVersion = (ns.namesVersion or 0) + 1
           end
+          local _, isNew = ns.AddSighting(continent, x, y, name, category, false, cave, true)
+          if isNew then spotAdded = true end
         end
         if spotAdded then added = added + 1 else existing = existing + 1 end
       else
@@ -264,29 +325,95 @@ end
 
 local dialog
 
-local function PopulateExport(f, zoneOnly)
-  local str, n = ns.ExportSpots(zoneOnly)
-  f.edit:SetText(str)
-  f.edit:HighlightText()
-  f.edit:SetFocus()
-  if zoneOnly then
-    f.status:SetText(string.format("Exported |cffffffff%d|r spots from this zone. Press Ctrl+C to copy.", n))
+local function RefreshSyncBadge(f)
+  if not f or not f.syncBadge then return end
+  local on = ns.db and ns.db.shareSpots and true or false
+  local rx = ns.SyncReceivedCount and ns.SyncReceivedCount() or 0
+  if on then
+    f.syncBadge:SetText(string.format("Guild/Party Sync: |cff40e040ON|r  (%d received)", rx))
   else
-    f.status:SetText(string.format("Exported |cffffffff%d|r total spots. Press Ctrl+C to copy.", n))
+    f.syncBadge:SetText("Guild/Party Sync: |cffaaaaaaOFF|r")
   end
 end
 
+local function UpdateImportPreview(f, overrideText)
+  if not f then return end
+  if f._suppressPreview then return end
+  local preview = ns.PreviewImportSpots(f.edit:GetText())
+  if overrideText then
+    f.status:SetText(overrideText)
+  elseif preview.empty then
+    f.status:SetText("Paste a GL1: string to preview before importing, or click Export zone / Export all.")
+  elseif preview.badHeader then
+    f.status:SetText("|cffff6060Invalid format: expected a string starting with GL1:|r")
+  else
+    local msg = string.format("Preview: |cff40e040+%d new|r, %d already saved", preview.added, preview.existing)
+    if preview.invalid > 0 then
+      msg = msg .. string.format(", |cffff6060%d invalid|r", preview.invalid)
+    end
+    if preview.newNames > 0 then
+      msg = msg .. string.format(" (%d new node name%s)", preview.newNames, preview.newNames == 1 and "" or "s")
+    end
+    f.status:SetText(msg .. ".")
+  end
+  if S.SetControlEnabled then
+    S.SetControlEnabled(f.impBtn, (not preview.empty) and (not preview.badHeader) and preview.added > 0)
+  end
+end
+
+local function PopulateExport(f, zoneOnly)
+  local str, n = ns.ExportSpots(zoneOnly)
+  f._suppressPreview = true
+  f.edit:SetText(str)
+  f._suppressPreview = false
+  f.edit:HighlightText()
+  f.edit:SetFocus()
+  local msg
+  if zoneOnly then
+    if n == 0 then
+      msg = "Exported |cffffffff0|r spots from this zone (none saved here or inside an instance)."
+    else
+      msg = string.format("Exported |cffffffff%d|r spots from this zone. Press Ctrl+C to copy.", n)
+    end
+  else
+    msg = string.format("Exported |cffffffff%d|r total spots. Press Ctrl+C to copy.", n)
+    if n > 2000 then
+      msg = msg .. " (Large string — wait a moment after Ctrl+C.)"
+    end
+  end
+  f.status:SetText(msg)
+  if S.SetControlEnabled then S.SetControlEnabled(f.impBtn, false) end
+end
+
 local function BuildDialog()
-  local f = S.Dialog("GatherLabelsSyncDialog", 460, 320, "Import & Export Spots", {
+  local f = S.Dialog("GatherLabelsSyncDialog", 480, 360, "Import & Export Spots", {
     offsetY = 20, movable = true, closeButton = true,
   })
 
-  local help = S.Help(f, "Copy a GL1 string to back up or share spots, or paste one below and click Import.", 428)
+  local help = S.Help(f, "Copy a GL1 string to back up or share spots, or paste one below to preview before importing.", 448)
   help:SetPoint("TOPLEFT", 16, -38)
 
+  f.syncBadge = S.Help(f, "", 448)
+  f.syncBadge:SetPoint("TOPLEFT", 16, -54)
+
+  local clearBtn = S.Button(f, "Clear", 58, "Clear", "Empty the text box.")
+  clearBtn:SetPoint("TOPLEFT", 14, -74)
+  clearBtn:SetScript("OnClick", function()
+    f.edit:SetText("")
+    f.edit:SetFocus()
+    UpdateImportPreview(f)
+  end)
+
+  local selBtn = S.Button(f, "Select All", 78, "Select All", "Highlight the entire string for copying.")
+  selBtn:SetPoint("LEFT", clearBtn, "RIGHT", 6, 0)
+  selBtn:SetScript("OnClick", function()
+    f.edit:HighlightText()
+    f.edit:SetFocus()
+  end)
+
   local box = S.Box(f)
-  box:SetPoint("TOPLEFT", 14, -68)
-  box:SetPoint("BOTTOMRIGHT", -14, 54)
+  box:SetPoint("TOPLEFT", 14, -100)
+  box:SetPoint("BOTTOMRIGHT", -14, 62)
 
   local scroll = CreateFrame("ScrollFrame", "GatherLabelsSyncScroll", box, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", 8, -8)
@@ -296,39 +423,48 @@ local function BuildDialog()
   edit:SetMultiLine(true)
   edit:SetAutoFocus(false)
   edit:SetFontObject("ChatFontNormal")
-  edit:SetWidth(388)
+  edit:SetWidth(408)
   edit:SetMaxLetters(0)
   edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  edit:HookScript("OnTextChanged", function() UpdateImportPreview(f) end)
   scroll:SetScrollChild(edit)
   f.edit = edit
 
   box:EnableMouse(true)
   box:SetScript("OnMouseDown", function() edit:SetFocus() end)
 
-  f.status = S.Help(f, "", 430)
-  f.status:SetPoint("BOTTOMLEFT", 16, 36)
+  f.status = S.Help(f, "", 450)
+  f.status:SetPoint("BOTTOMLEFT", 16, 40)
 
-  local expZone = S.Button(f, "Export zone", 100, "Export zone", "Export saved spots in your current zone.")
+  local expZone = S.Button(f, "Export zone", 94, "Export zone", "Export saved spots in your current zone.")
   expZone:SetPoint("BOTTOMLEFT", 14, 10)
   expZone:SetScript("OnClick", function() PopulateExport(f, true) end)
 
-  local expAll = S.Button(f, "Export all", 96, "Export all", "Export every saved spot on your account.")
+  local expAll = S.Button(f, "Export all", 88, "Export all", "Export every saved spot on your account.")
   expAll:SetPoint("LEFT", expZone, "RIGHT", 6, 0)
   expAll:SetScript("OnClick", function() PopulateExport(f, false) end)
 
-  local impBtn = S.Button(f, "Import", 90, "Import", "Merge pasted GL1 spots into your saved spots (duplicates are skipped).")
+  local impBtn = S.Button(f, "Apply Import", 104, "Apply Import", "Merge previewed GL1 spots into your saved spots (duplicates and invalid lines are skipped).")
   impBtn:SetPoint("LEFT", expAll, "RIGHT", 6, 0)
   impBtn:SetScript("OnClick", function()
     local added, existing, invalid = ns.ImportSpots(edit:GetText())
     if invalid > 0 and added == 0 and existing == 0 then
       f.status:SetText("|cffff6060Invalid format. Expected a string starting with GL1:|r")
     else
-      f.status:SetText(string.format("Imported |cff40e040%d|r new spots (%d already saved).", added, existing))
-      ns.Print(string.format("Imported %d new spots (%d already saved).", added, existing))
+      local msg = string.format("Imported |cff40e040%d|r new spots (%d already saved", added, existing)
+      if invalid > 0 then
+        msg = msg .. string.format(", |cffff6060%d invalid skipped|r", invalid)
+      end
+      msg = msg .. ")."
+      f.status:SetText(msg)
+      ns.Print(msg)
     end
+    RefreshSyncBadge(f)
+    if S.SetControlEnabled then S.SetControlEnabled(impBtn, false) end
   end)
+  f.impBtn = impBtn
 
-  local doneBtn = S.Button(f, CLOSE or "Close", 74)
+  local doneBtn = S.Button(f, CLOSE or "Close", 72)
   doneBtn:SetPoint("BOTTOMRIGHT", -14, 10)
   doneBtn:SetScript("OnClick", function() f:Hide() end)
 
@@ -338,12 +474,15 @@ end
 
 function ns.ShowSyncDialog(mode)
   local f = dialog or BuildDialog()
+  RefreshSyncBadge(f)
   f:Show()
   if mode == "export" then
     PopulateExport(f, true)
   else
+    f._suppressPreview = true
     f.edit:SetText("")
+    f._suppressPreview = false
     f.edit:SetFocus()
-    f.status:SetText("Paste a GL1 string to import, or click Export zone / Export all.")
+    UpdateImportPreview(f)
   end
 end
