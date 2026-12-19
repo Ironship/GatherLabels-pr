@@ -297,6 +297,7 @@ local saved
 -- 1.15.4: the game's minimap is only ever moved out of combat, never while
 -- Edit Mode is open, and every move is undone even if something fails.
 local function CanMoveMinimap()
+  if ns.HudMinimapMounted and ns.HudMinimapMounted() then return false end
   if InCombatLockdown and InCombatLockdown() then return false end
   if EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive then
     local ok, active = pcall(EditModeManagerFrame.IsEditModeActive, EditModeManagerFrame)
