@@ -83,6 +83,7 @@ local function GetPin(i)
   local pin = pins[i]
   if pin then return pin end
   pin = CreateFrame("Frame", nil, Minimap)
+  pin._glMinimapChild = true
   pin:SetFrameLevel(Minimap:GetFrameLevel() + 2)
   pin.icon = pin:CreateTexture(nil, "ARTWORK")
   pin.icon:SetAllPoints()
@@ -394,6 +395,16 @@ local function DriverOnUpdate(_, elapsed)
   if wait > 0 then return end
   wait = 0.1
   if not Minimap:IsVisible() then return end
+  if ns.HudMinimapMounted and ns.HudMinimapMounted() then
+    if used > 0 then
+      for i = 1, #pins do
+        local p = pins[i]
+        if p:IsShown() then p:Hide() end
+      end
+      used = 0
+    end
+    return
+  end
   -- Read once per check and handed to Update(), not asked for again.
   local continent, x, y = ns.PlayerWorldPos()
   local facing, radius = ns.MinimapFacing(), ns.MinimapRadius()

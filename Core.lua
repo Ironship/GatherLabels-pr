@@ -147,6 +147,7 @@ local DEFAULTS = {
   hudRoute = true,  -- draw active farming route on HUD
   hudCompass = true,-- cardinal markers and range rings
   hudCombat = true, -- auto-hide HUD in combat
+  hudLiveDots = false, -- opt-in: mount transparent Minimap under HUD for live Find tracking dots
   hudSeamless = false, -- hide rings, compass and centre arrow; nodes and route stay
   -- Guild / party spot sync (Sync.lua) - opt-in, off by default
   shareSpots = false,

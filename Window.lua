@@ -1015,6 +1015,9 @@ local function BuildHudPage(page)
   page.hudCheck = S.Check(page, "Enable transparent Farm HUD", nil,
     function(on) ns.Set("hudEnabled", on) end,
     "Shows a click-through brass & gold compass radar in the middle of your screen.")
+  page.hudLiveDotsCheck = S.Check(page, "Show live tracking dots (overlay Minimap)", nil,
+    function(on) ns.Set("hudLiveDots", on) end,
+    "Moves a transparent, click-through Minimap under the HUD so Blizzard's live Find Herbs/Ore/Treasure dots appear on screen. Minimap buttons are parked in a corner box and restored when off.")
   page.hudSeamlessCheck = S.Check(page, "Seamless mode (no rings/compass)", nil,
     function(on) ns.Set("hudSeamless", on) end,
     "Hides the brass rings, compass letters and centre arrow, leaving only nodes and the route.")
@@ -1026,14 +1029,14 @@ local function BuildHudPage(page)
     function(on) ns.Set("hudCompass", on) end)
   page.hudCombatCheck = S.Check(page, "Hide HUD in combat", nil,
     function(on) ns.Set("hudCombat", on) end)
-  S.Stack({ page.hudCheck, page.hudSeamlessCheck, page.hudLabelsCheck,
+  S.Stack({ page.hudCheck, page.hudLiveDotsCheck, page.hudSeamlessCheck, page.hudLabelsCheck,
     page.hudRouteCheck, page.hudCompassCheck, page.hudCombatCheck }, 0, -20)
 
   page.hudNote = S.Help(page, "", COL_W)
-  page.hudNote:SetPoint("TOPLEFT", 0, -206)
+  page.hudNote:SetPoint("TOPLEFT", 0, -222)
 
   page.hudStatus = S.Help(page, "", COL_W)
-  page.hudStatus:SetPoint("TOPLEFT", 0, -264)
+  page.hudStatus:SetPoint("TOPLEFT", 0, -290)
 
   S.Divider(page, DIV_X, 0, PAGE_DIV_H)
 
@@ -1372,13 +1375,16 @@ end
 
 local function RefreshHudPage(db, h)
   local hudOn = db.hudEnabled and true or false
+  local liveDots = db.hudLiveDots and true or false
   local seamless = db.hudSeamless and true or false
   h.hudCheck:SetChecked(hudOn)
+  h.hudLiveDotsCheck:SetChecked(liveDots)
   h.hudSeamlessCheck:SetChecked(seamless)
   h.hudLabelsCheck:SetChecked(db.hudLabels ~= false)
   h.hudRouteCheck:SetChecked(db.hudRoute ~= false)
   h.hudCompassCheck:SetChecked(db.hudCompass ~= false)
   h.hudCombatCheck:SetChecked(db.hudCombat ~= false)
+  S.SetControlEnabled(h.hudLiveDotsCheck, hudOn)
   S.SetControlEnabled(h.hudSeamlessCheck, hudOn)
   S.SetControlEnabled(h.hudLabelsCheck, hudOn)
   S.SetControlEnabled(h.hudRouteCheck, hudOn)
@@ -1388,10 +1394,14 @@ local function RefreshHudPage(db, h)
   h.rangeSlider:Sync(db.hudRange or 160)
   h.alphaSlider:Sync(db.hudAlpha or 75)
   S.SetControlEnabled(h.sizeSlider, hudOn)
-  S.SetControlEnabled(h.rangeSlider, hudOn)
+  S.SetControlEnabled(h.rangeSlider, hudOn and not liveDots)
   S.SetControlEnabled(h.alphaSlider, hudOn)
   if h.hudNote then
-    if seamless then
+    if liveDots and seamless then
+      h.hudNote:SetText("Live tracking overlay + Seamless mode: shows Blizzard's live Find Herbs/Ore dots and your ticked nodes/route with no rings, compass, arrow or quest blobs. Range follows minimap zoom.")
+    elseif liveDots then
+      h.hudNote:SetText("Live tracking overlay: projects Blizzard's live Find Herbs/Ore dots under the HUD (quest blobs suppressed; minimap buttons parked in a corner box). Range follows minimap zoom.")
+    elseif seamless then
       h.hudNote:SetText("Seamless mode: no rings, compass or centre arrow, only the node icons and your route floating over the world.")
     else
       h.hudNote:SetText("Shows your saved spots, live scanned dots (WoW Forever) and your farming route. Your minimap stays untouched.")
@@ -1401,12 +1411,23 @@ local function RefreshHudPage(db, h)
     if not hudOn then
       h.hudStatus:SetText("Status: |cffaaaaaaOff|r")
     else
-      local shown, hiddenNear, reason = 0, 0, "off"
-      if ns.HudStats then shown, hiddenNear, reason = ns.HudStats() end
+      local shown, hiddenNear, reason, _, mounted = 0, 0, "off", false, false
+      if ns.HudStats then shown, hiddenNear, reason, _, mounted = ns.HudStats() end
       if reason == "combat" then
         h.hudStatus:SetText("|cffffb020Hidden in combat (Hide HUD in combat is on).|r")
       elseif reason == "no_pos" then
         h.hudStatus:SetText("|cffffb020Hidden here: game hides world position in dungeons/instances.|r")
+      elseif mounted then
+        local radius = math.floor(((ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)) + 0.5)
+        local extra = ""
+        if shown > 0 then
+          extra = string.format(" + %d saved node%s", shown, shown == 1 and "" or "s")
+        elseif hiddenNear > 0 then
+          extra = string.format(" (%d saved spot%s unticked)", hiddenNear, hiddenNear == 1 and "" or "s")
+        end
+        local facingTag = (reason == "no_facing") and ", North-up" or ""
+        h.hudStatus:SetText(string.format("|cff40e040Live tracking overlay active|r (Minimap mounted, %d yd%s)%s.",
+          radius, facingTag, extra))
       elseif shown > 0 then
         if reason == "no_facing" then
           h.hudStatus:SetText(string.format("Visible (North-up, client hides facing): |cff40e040%d node%s in range|r.",

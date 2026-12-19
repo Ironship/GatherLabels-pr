@@ -694,6 +694,7 @@ end
 ---------------------------------------------------------------------------
 
 local overlay = CreateFrame("Frame", nil, Minimap)
+overlay._glMinimapChild = true
 overlay:SetAllPoints()
 overlay:SetFrameLevel(Minimap:GetFrameLevel() + 1)
 local lines, linesUsed = {}, 0
@@ -752,7 +753,7 @@ local function DrawRoute(continent, px, py, facing)
   local radius = continent and ns.MinimapRadius()
   local half = Minimap:GetWidth() / 2
   local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
-  local enabled = ns.db and ns.db.enabled
+  local enabled = ns.db and ns.db.enabled and not (ns.HudMinimapMounted and ns.HudMinimapMounted())
   local d = drawn
   local moved = (not px) or (not d.px) or ((px - d.px) ^ 2 + (py - d.py) ^ 2 >= 0.04)
   if d.route == route and d.index == (route and route.index) and d.n == (route and #route.stops)

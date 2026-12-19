@@ -2,10 +2,11 @@ local _, ns = ...
 
 -- Transparent center-screen Farm HUD in Gather Labels' warm brass & gold style.
 -- Click-through, rotates with player facing (up = straight ahead), clusters
--- nearby labels. A pure overlay: it draws our own saved spots, the dots our
--- own scanner reads (WoW Forever) and the farming route. It never moves,
--- hides or resizes the game's minimap, never changes the minimap rotation
--- setting and never moves other addons' minimap buttons.
+-- nearby labels. Pure overlay by default (draws saved spots, scanner dots and
+-- route without touching the minimap). Opt-in `hudLiveDots` (off by default)
+-- mounts a transparent, click-through Minimap under the HUD so Blizzard's live
+-- Find Herbs/Ore/Treasure tracking dots show through, parking addon minimap
+-- buttons in a corner box and restoring everything when turned off or on logout.
 
 local RING_TEX = ns.RING_TEX
 local GLOW_TEX = ns.GLOW_TEX
@@ -30,14 +31,470 @@ local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, last
 local lastCompassShown, lastCompassFacing, lastCompassDiameter, lastHudAlpha
 local lastShownPins, lastHiddenInRange = 0, 0
 local lastHudReason = "off"
+local savedMinimap, minimapDummy, iconBox, pendingRestore = nil, nil, nil, false
 local ColorName = ns.ColorName
 local ProjectDeltaCS = ns.ProjectWorldDeltaCS
 
+local BLIZZ_MINIMAP_IGNORE = {
+  MinimapBackdrop = true, MinimapBorder = true, MinimapBorderTop = true,
+  MinimapNorthTag = true, MinimapZoomIn = true, MinimapZoomOut = true,
+  MiniMapWorldMapButton = true, MiniMapTracking = true, MiniMapTrackingButton = true,
+  MiniMapMailFrame = true, MiniMapLFGFrame = true, MiniMapBattlefieldFrame = true,
+  GameTimeFrame = true, TimeManagerClockButton = true, MinimapZoneTextButton = true,
+  MinimapToggleButton = true, MinimapCompassTexture = true, MinimapPing = true,
+  FeedbackUIButton = true, HelpOpenWebTicketButton = true, QueueStatusMinimapButton = true,
+}
+
+local BOX_COLS, BOX_CELL, BOX_GAP, BOX_PAD = 4, 32, 4, 8
+
+local BLOB_CONTROLS = {
+  { "SetQuestBlobRingAlpha", 1 },
+  { "SetQuestBlobInsideAlpha", 0.25 },
+  { "SetQuestBlobOutsideAlpha", 0.25 },
+  { "SetQuestBlobRingScalar", 1 },
+  { "SetArchBlobRingAlpha", 1 },
+  { "SetArchBlobInsideAlpha", 0.25 },
+  { "SetArchBlobOutsideAlpha", 0.25 },
+  { "SetArchBlobRingScalar", 1 },
+  { "SetTaskBlobRingAlpha", 1 },
+  { "SetTaskBlobInsideAlpha", 0.25 },
+  { "SetTaskBlobOutsideAlpha", 0.25 },
+  { "SetTaskBlobRingScalar", 1 },
+}
+
+function ns.HudMinimapMounted()
+  return savedMinimap ~= nil
+end
+
 function ns.HudStats()
-  return lastShownPins, lastHiddenInRange, lastHudReason, (hud and hud:IsShown()) and true or false
+  return lastShownPins, lastHiddenInRange, lastHudReason, (hud and hud:IsShown()) and true or false, savedMinimap ~= nil
+end
+
+local function CanTouchMinimap()
+  if not Minimap then return false end
+  if InCombatLockdown and InCombatLockdown() and Minimap.IsProtected and Minimap:IsProtected() then
+    return false
+  end
+  if EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive then
+    local ok, active = pcall(EditModeManagerFrame.IsEditModeActive, EditModeManagerFrame)
+    if not ok or active then return false end
+  end
+  return true
+end
+
+local function IsSafeFrame(f)
+  if type(f) ~= "table" then return false end
+  if f.IsForbidden then
+    local ok, forb = pcall(f.IsForbidden, f)
+    if not ok or forb then return false end
+  end
+  if f.IsProtected then
+    local ok, prot = pcall(f.IsProtected, f)
+    if not ok or prot then return false end
+  end
+  return true
+end
+
+local function FrameName(f)
+  if f and f.GetName then
+    local ok, name = pcall(f.GetName, f)
+    if ok and type(name) == "string" then return name end
+  end
+  return ""
+end
+
+local function HasVisibleArt(f)
+  if f.GetRegions then
+    local okR, regions = pcall(function() return { f:GetRegions() } end)
+    if okR and regions then
+      for i = 1, #regions do
+        local r = regions[i]
+        if r and r.IsShown and r:IsShown() then
+          local okA, a = pcall(r.GetAlpha, r)
+          if not okA or (type(a) == "number" and a > 0.05) then
+            if r.GetTexture then
+              local okT, tex = pcall(r.GetTexture, r)
+              if okT and tex ~= nil and tex ~= "" then return true end
+            elseif r.GetText then
+              local okT, txt = pcall(r.GetText, r)
+              if okT and type(txt) == "string" and txt ~= "" then return true end
+            else
+              return true
+            end
+          end
+        end
+      end
+    end
+  end
+  if f.GetChildren then
+    local okC, kids = pcall(function() return { f:GetChildren() } end)
+    if okC and kids then
+      for i = 1, #kids do
+        local c = kids[i]
+        if IsSafeFrame(c) and c.IsShown and c:IsShown() and HasVisibleArt(c) then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function IsAddonMinimapButton(f)
+  if not f or f == Minimap or f == hud or f == minimapDummy or f == iconBox
+      or f == MinimapCluster or f == MinimapBackdrop or f._glMinimapChild then
+    return false
+  end
+  if not IsSafeFrame(f) then return false end
+  local okShown, shown = pcall(f.IsShown, f)
+  if not okShown or not shown then return false end
+  if f.GetAlpha then
+    local okA, a = pcall(f.GetAlpha, f)
+    if okA and type(a) == "number" and a <= 0.05 then return false end
+  end
+  local name = FrameName(f)
+  if name ~= "" and BLIZZ_MINIMAP_IGNORE[name] then return false end
+  local okType, objType = pcall(f.GetObjectType, f)
+  local isBtn = okType and objType == "Button"
+  if not isBtn then
+    local okMouse, mouse = pcall(f.IsMouseEnabled, f)
+    if not (okMouse and mouse) then return false end
+  end
+  if f.GetSize then
+    local okSz, w, h = pcall(f.GetSize, f)
+    if okSz and type(w) == "number" and type(h) == "number" then
+      if w < 14 or h < 14 or w > 68 or h > 68 then return false end
+    end
+  end
+  return HasVisibleArt(f)
+end
+
+local function CapturePoints(f)
+  if not (f.GetNumPoints and f.GetPoint) then return nil, false end
+  local okN, n = pcall(f.GetNumPoints, f)
+  n = (okN and type(n) == "number") and n or 0
+  local pts, usesMinimap = {}, false
+  for p = 1, n do
+    local okP, a, b, c, d, e = pcall(f.GetPoint, f, p)
+    if okP then
+      pts[p] = { a, b, c, d, e }
+      if b == Minimap then usesMinimap = true end
+    end
+  end
+  if #pts ~= n then return nil, false end
+  return pts, usesMinimap
+end
+
+local function EnsureIconBox(parent)
+  if iconBox then return iconBox end
+  local ok, box = pcall(CreateFrame, "Frame", "GatherLabelsMinimapBox", parent or UIParent, "BackdropTemplate")
+  if not ok or not box then box = CreateFrame("Frame", "GatherLabelsMinimapBox", parent or UIParent) end
+  box:SetFrameStrata("MEDIUM")
+  box:EnableMouse(true)
+  if ns.Skin and ns.Skin.Plate then
+    ns.Skin.Plate(box)
+  else
+    local bg = box:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.06, 0.045, 0.03, 0.9)
+  end
+  box:Hide()
+  iconBox = box
+  return box
+end
+
+local function ParkMinimapButtons(dummy, movedList, hiddenList)
+  local seen = {}
+  local buttons = {}
+  local others = {}
+
+  local function Inspect(f, isDirectChild)
+    if not f or seen[f] or f == Minimap or f == hud or f == dummy or f == iconBox
+        or f == MinimapCluster or f == MinimapBackdrop or f._glMinimapChild then
+      return
+    end
+    seen[f] = true
+    if not IsSafeFrame(f) then return end
+    local pts, usesMinimap = CapturePoints(f)
+    if not isDirectChild and not usesMinimap then return end
+    if IsAddonMinimapButton(f) then
+      buttons[#buttons + 1] = { frame = f, points = pts, direct = isDirectChild, name = FrameName(f) }
+    else
+      others[#others + 1] = { frame = f, points = pts, direct = isDirectChild, usesMinimap = usesMinimap }
+    end
+  end
+
+  local directParents = { Minimap, MinimapBackdrop }
+  for pIdx = 1, #directParents do
+    local pFrame = directParents[pIdx]
+    if pFrame and pFrame.GetChildren then
+      local okKids, kids = pcall(function() return { pFrame:GetChildren() } end)
+      if okKids and kids then
+        for i = 1, #kids do Inspect(kids[i], true) end
+      end
+    end
+  end
+  local containers = { MinimapCluster, UIParent }
+  for cIdx = 1, #containers do
+    local container = containers[cIdx]
+    if container and container.GetChildren then
+      local okKids, kids = pcall(function() return { container:GetChildren() } end)
+      if okKids and kids then
+        for i = 1, #kids do Inspect(kids[i], false) end
+      end
+    end
+  end
+
+  if MinimapBackdrop and IsSafeFrame(MinimapBackdrop) then
+    local okS, shown = pcall(MinimapBackdrop.IsShown, MinimapBackdrop)
+    if okS and shown and pcall(MinimapBackdrop.Hide, MinimapBackdrop) then
+      hiddenList[#hiddenList + 1] = MinimapBackdrop
+    end
+  end
+
+  if #buttons > 0 then
+    table.sort(buttons, function(a, b)
+      if a.name == "GatherLabelsMinimapButton" then return true end
+      if b.name == "GatherLabelsMinimapButton" then return false end
+      return a.name < b.name
+    end)
+    local box = EnsureIconBox(UIParent)
+    local cols = math.min(#buttons, BOX_COLS)
+    local rows = math.ceil(#buttons / BOX_COLS)
+    box:SetSize(
+      BOX_PAD * 2 + cols * BOX_CELL + math.max(0, cols - 1) * BOX_GAP,
+      BOX_PAD * 2 + rows * BOX_CELL + math.max(0, rows - 1) * BOX_GAP
+    )
+    box:ClearAllPoints()
+    box:SetPoint("TOPRIGHT", dummy, "TOPRIGHT", 6, 4)
+    box:Show()
+    local btnLevel = (box.GetFrameLevel and box:GetFrameLevel() or 10) + 5
+    for idx = 1, #buttons do
+      local b = buttons[idx]
+      local f = b.frame
+      local origParent = f.GetParent and f:GetParent() or nil
+      local origLevel = f.GetFrameLevel and f:GetFrameLevel() or nil
+      local origScale = f.GetScale and f:GetScale() or nil
+      local fitScale = origScale
+      if f.GetSize then
+        local okSz, bw, bh = pcall(f.GetSize, f)
+        if okSz and type(bw) == "number" and type(bh) == "number" then
+          local big = math.max(bw, bh)
+          if big > 34 then fitScale = BOX_CELL / big end
+        end
+      end
+      local col = (idx - 1) % BOX_COLS
+      local row = math.floor((idx - 1) / BOX_COLS)
+      local cx = BOX_PAD + col * (BOX_CELL + BOX_GAP) + BOX_CELL * 0.5
+      local cy = -(BOX_PAD + row * (BOX_CELL + BOX_GAP) + BOX_CELL * 0.5)
+      local sMul = fitScale or 1
+      local ok = pcall(function()
+        if f.SetParent then f:SetParent(box) end
+        if f.SetFrameLevel then f:SetFrameLevel(btnLevel) end
+        if fitScale and fitScale ~= origScale and f.SetScale then f:SetScale(fitScale) end
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", box, "TOPLEFT", cx / sMul, cy / sMul)
+      end)
+      if ok then
+        movedList[#movedList + 1] = {
+          frame = f,
+          parent = origParent,
+          level = origLevel,
+          scale = (fitScale ~= origScale) and origScale or nil,
+          points = b.points,
+        }
+      end
+    end
+  elseif iconBox then
+    iconBox:Hide()
+  end
+
+  for i = 1, #others do
+    local o = others[i]
+    local f = o.frame
+    local origParent = o.direct and (f.GetParent and f:GetParent()) or nil
+    local ok = pcall(function()
+      if o.direct and f.SetParent then f:SetParent(dummy) end
+      if o.usesMinimap and o.points then
+        f:ClearAllPoints()
+        for p = 1, #o.points do
+          local pt = o.points[p]
+          f:SetPoint(pt[1], pt[2] == Minimap and dummy or pt[2], pt[3], pt[4], pt[5])
+        end
+      end
+    end)
+    if ok then
+      movedList[#movedList + 1] = {
+        frame = f,
+        parent = origParent,
+        points = o.usesMinimap and o.points or nil,
+      }
+    end
+  end
+end
+
+local function ApplyMinimapBlobs(suppress)
+  if not Minimap then return end
+  if savedMinimap and savedMinimap.blobsSuppressed == suppress then return end
+  for i = 1, #BLOB_CONTROLS do
+    local fn, defVal = BLOB_CONTROLS[i][1], BLOB_CONTROLS[i][2]
+    if Minimap[fn] then pcall(Minimap[fn], Minimap, suppress and 0 or defVal) end
+  end
+  if savedMinimap then savedMinimap.blobsSuppressed = suppress end
+end
+
+local function ApplyMinimapArrow(seamless)
+  if not Minimap then return end
+  if savedMinimap and savedMinimap.arrowHidden == seamless then return end
+  if Minimap.SetPlayerTexture then
+    pcall(Minimap.SetPlayerTexture, Minimap, seamless and "" or "Interface\\Minimap\\MinimapArrow")
+  end
+  if savedMinimap then savedMinimap.arrowHidden = seamless end
+end
+
+local function MountMinimap(diameter)
+  if not CanTouchMinimap() or not hud then return false end
+  if not savedMinimap then
+    local pts = {}
+    if Minimap.GetNumPoints and Minimap.GetPoint then
+      for i = 1, Minimap:GetNumPoints() do
+        local a, b, c, d, e = Minimap:GetPoint(i)
+        pts[i] = { a, b, c, d, e }
+      end
+    end
+    local w, h = 140, 140
+    if Minimap.GetSize then
+      local mw, mh = Minimap:GetSize()
+      if type(mw) == "number" and mw > 0 then w = mw end
+      if type(mh) == "number" and mh > 0 then h = mh end
+    end
+    local origScale = (Minimap.GetScale and Minimap:GetScale()) or 1
+
+    if not minimapDummy then
+      minimapDummy = CreateFrame("Frame", "GatherLabelsMinimapDummy", Minimap:GetParent() or UIParent)
+      minimapDummy:EnableMouse(false)
+    end
+    minimapDummy:SetParent(Minimap:GetParent() or UIParent)
+    if Minimap.GetFrameStrata and minimapDummy.SetFrameStrata then
+      pcall(minimapDummy.SetFrameStrata, minimapDummy, Minimap:GetFrameStrata())
+    end
+    if Minimap.GetFrameLevel and minimapDummy.SetFrameLevel then
+      pcall(minimapDummy.SetFrameLevel, minimapDummy, Minimap:GetFrameLevel())
+    end
+    minimapDummy:SetSize(w, h)
+    minimapDummy:SetScale(origScale)
+    minimapDummy:ClearAllPoints()
+    for i = 1, #pts do
+      local pt = pts[i]
+      pcall(minimapDummy.SetPoint, minimapDummy, pt[1], pt[2], pt[3], pt[4], pt[5])
+    end
+    minimapDummy:Show()
+
+    local moved, hidden = {}, {}
+    ParkMinimapButtons(minimapDummy, moved, hidden)
+
+    savedMinimap = {
+      points = pts,
+      width = w,
+      height = h,
+      scale = origScale,
+      alpha = (Minimap.GetAlpha and Minimap:GetAlpha()) or 1,
+      mouse = Minimap.IsMouseEnabled and Minimap:IsMouseEnabled(),
+      wheel = Minimap.IsMouseWheelEnabled and Minimap:IsMouseWheelEnabled(),
+      rotate = GetCVar and GetCVar("rotateMinimap"),
+      moved = moved,
+      hidden = hidden,
+    }
+    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 0) end
+    if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, false) end
+    if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, false) end
+    if savedMinimap.rotate ~= "1" and SetCVar then
+      pcall(SetCVar, "rotateMinimap", "1")
+      if Minimap_UpdateRotationSetting then pcall(Minimap_UpdateRotationSetting) end
+    end
+    ApplyMinimapBlobs(true)
+    if ns.RefreshPins then ns.RefreshPins() end
+  end
+  if Minimap.GetAlpha and Minimap:GetAlpha() ~= 0 and Minimap.SetAlpha then
+    pcall(Minimap.SetAlpha, Minimap, 0)
+  end
+  if savedMinimap.appliedSize ~= diameter then
+    savedMinimap.appliedSize = diameter
+    if Minimap.Hide then pcall(Minimap.Hide, Minimap) end
+    if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, 1) end
+    if Minimap.SetSize then pcall(Minimap.SetSize, Minimap, diameter, diameter) end
+    if Minimap.ClearAllPoints and Minimap.SetPoint then
+      pcall(Minimap.ClearAllPoints, Minimap)
+      pcall(Minimap.SetPoint, Minimap, "CENTER", hud, "CENTER", 0, 0)
+    end
+    if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, 0) end
+    if Minimap.Show then pcall(Minimap.Show, Minimap) end
+  end
+  if playerArrow and playerArrow:IsShown() then playerArrow:Hide() end
+  return true
+end
+
+local function RestoreMinimap()
+  if not savedMinimap then return end
+  if not CanTouchMinimap() then
+    pendingRestore = true
+    return
+  end
+  local s = savedMinimap
+  ApplyMinimapBlobs(false)
+  ApplyMinimapArrow(false)
+  savedMinimap = nil
+  pendingRestore = false
+  if Minimap.Hide then pcall(Minimap.Hide, Minimap) end
+  if Minimap.SetScale then pcall(Minimap.SetScale, Minimap, s.scale or 1) end
+  if Minimap.SetSize then pcall(Minimap.SetSize, Minimap, s.width or 140, s.height or 140) end
+  if Minimap.ClearAllPoints and Minimap.SetPoint and s.points and #s.points > 0 then
+    pcall(Minimap.ClearAllPoints, Minimap)
+    for i = 1, #s.points do
+      local pt = s.points[i]
+      pcall(Minimap.SetPoint, Minimap, pt[1], pt[2], pt[3], pt[4], pt[5])
+    end
+  end
+  if Minimap.SetAlpha then pcall(Minimap.SetAlpha, Minimap, s.alpha or 1) end
+  if Minimap.Show then pcall(Minimap.Show, Minimap) end
+  if Minimap.EnableMouse then pcall(Minimap.EnableMouse, Minimap, s.mouse ~= false) end
+  if Minimap.EnableMouseWheel then pcall(Minimap.EnableMouseWheel, Minimap, s.wheel and true or false) end
+  if s.rotate ~= nil and SetCVar and GetCVar and GetCVar("rotateMinimap") ~= s.rotate then
+    pcall(SetCVar, "rotateMinimap", s.rotate)
+    if Minimap_UpdateRotationSetting then pcall(Minimap_UpdateRotationSetting) end
+  end
+  if s.moved then
+    for i = 1, #s.moved do
+      local m = s.moved[i]
+      pcall(function()
+        if m.parent and m.frame.SetParent then m.frame:SetParent(m.parent) end
+        if m.scale and m.frame.SetScale then m.frame:SetScale(m.scale) end
+        if m.level and m.frame.SetFrameLevel then m.frame:SetFrameLevel(m.level) end
+        if m.points then
+          m.frame:ClearAllPoints()
+          for p = 1, #m.points do
+            local pt = m.points[p]
+            m.frame:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+          end
+        end
+      end)
+    end
+  end
+  if s.hidden then
+    for i = 1, #s.hidden do
+      pcall(s.hidden[i].Show, s.hidden[i])
+    end
+  end
+  if iconBox then iconBox:Hide() end
+  if minimapDummy then minimapDummy:Hide() end
+  if hud then hud._seamless = nil end
+  if playerArrow then playerArrow:SetShown(not (ns.db and ns.db.hudSeamless)) end
+  if ns.RefreshPins then ns.RefreshPins() end
+  if ns.RefreshMinimapButton then ns.RefreshMinimapButton() end
 end
 
 local function HideHud(reason)
+  RestoreMinimap()
   lastShownPins, lastHiddenInRange = 0, 0
   lastHudReason = reason or "off"
   if hud and hud:IsShown() then hud:Hide() end
@@ -317,11 +774,22 @@ local function DrawHud(continent, px, py, facing)
   local diameter = db.hudSize or 260
   local half = diameter * 0.5
   local seamless = db.hudSeamless and true or false
-  if playerArrow and hud._seamless ~= seamless then
+  local wantMount = db.hudLiveDots and true or false
+  local mounted = false
+  if wantMount then
+    mounted = MountMinimap(diameter)
+  else
+    RestoreMinimap()
+  end
+  if mounted then
+    ApplyMinimapBlobs(true)
+    ApplyMinimapArrow(seamless)
+    if playerArrow and playerArrow:IsShown() then playerArrow:Hide() end
+  elseif playerArrow and hud._seamless ~= seamless then
     hud._seamless = seamless
     playerArrow:SetShown(not seamless)
   end
-  local range = db.hudRange or 160
+  local range = (mounted and ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)
   local pixelsPerYard = half / range
   local edge = half - 6
   local edgeSq = edge * edge
@@ -539,7 +1007,7 @@ local function UpdateNow()
   local activeRoute = ns.CurrentRoute and ns.CurrentRoute()
   local rIdx = activeRoute and activeRoute.index or 0
   local scans = ns.liveScans or 0
-  local curRange = db.hudRange or 160
+  local curRange = (db.hudLiveDots and ns.MinimapRadius and ns.MinimapRadius()) or (db.hudRange or 160)
   if not dirty and continent == lastContinent and facing == lastFacing and rIdx == lastRouteIdx
       and scans == lastLiveScans and curRange == lastRange
       and lastX and ((px - lastX) ^ 2 + (py - lastY) ^ 2 < 0.09) then
@@ -595,8 +1063,8 @@ function ns.HudDebug()
     return
   end
   ns.Print(string.format(
-    "HUD cfg: enabled=%s seamless=%s compass=%s size=%s range=%s alpha=%s hideCombat=%s inCombat=%s",
-    tostring(db.hudEnabled), tostring(db.hudSeamless), tostring(db.hudCompass),
+    "HUD cfg: enabled=%s liveDots=%s seamless=%s compass=%s size=%s range=%s alpha=%s hideCombat=%s inCombat=%s",
+    tostring(db.hudEnabled), tostring(db.hudLiveDots), tostring(db.hudSeamless), tostring(db.hudCompass),
     tostring(db.hudSize), tostring(db.hudRange), tostring(db.hudAlpha),
     tostring(db.hudCombat), tostring(inCombat)))
   local cont, px, py
@@ -609,8 +1077,8 @@ function ns.HudDebug()
   local ringShown = (ringOuter and ringOuter:IsShown()) and true or false
   local arrowShown = (playerArrow and playerArrow:IsShown()) and true or false
   ns.Print(string.format(
-    "HUD state: shown=%s alpha=%s reason=%s pos=(%s) facing=%s pins=%d hidden=%d ring=%s arrow=%s",
-    tostring(shown), alphaStr, tostring(lastHudReason), posStr, facingStr,
+    "HUD state: shown=%s mounted=%s alpha=%s reason=%s pos=(%s) facing=%s pins=%d hidden=%d ring=%s arrow=%s",
+    tostring(shown), tostring(savedMinimap ~= nil), alphaStr, tostring(lastHudReason), posStr, facingStr,
     lastShownPins, lastHiddenInRange, tostring(ringShown), tostring(arrowShown)))
 end
 
@@ -628,6 +1096,7 @@ BINDING_NAME_GATHERLABELS_HUD = "Toggle Farm HUD"
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", function(_, event)
@@ -636,7 +1105,10 @@ events:SetScript("OnEvent", function(_, event)
     if ns.db and ns.db.hudCombat then SyncDriver() end
   elseif event == "PLAYER_REGEN_ENABLED" then
     inCombat = false
+    if pendingRestore then RestoreMinimap() end
     SyncDriver()
+  elseif event == "PLAYER_LOGOUT" then
+    RestoreMinimap()
   elseif event == "PLAYER_LOGIN" then
     inCombat = InCombatLockdown and InCombatLockdown() == true or false
     SyncDriver()

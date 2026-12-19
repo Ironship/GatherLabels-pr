@@ -8,6 +8,7 @@ local ICON = "Interface\\Icons\\INV_Misc_Flower_02"
 local button
 
 local function UpdatePosition()
+  if not button or (ns.HudMinimapMounted and ns.HudMinimapMounted()) then return end
   local angle = math.rad(GatherLabelsDB.minimapAngle or 200)
   local radius = (Minimap:GetWidth() / 2) + 5
   local dx, dy = math.cos(angle) * radius, math.sin(angle) * radius
@@ -65,9 +66,6 @@ local function DragOnUpdate()
   GatherLabelsDB.minimapAngle = math.deg(math.atan2(py / scale - my, px / scale - mx))
   UpdatePosition()
   ns.RefreshMinimapButton()
-  if Minimap and Minimap.HookScript then
-    pcall(Minimap.HookScript, Minimap, "OnSizeChanged", UpdatePosition)
-  end
 end
 
 local fishParts = {}
@@ -158,6 +156,7 @@ local function Build()
   button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   button:SetScript("OnDragStart", function(self)
+    if ns.HudMinimapMounted and ns.HudMinimapMounted() then return end
     GameTooltip:Hide()
     self:SetScript("OnUpdate", DragOnUpdate)
   end)
