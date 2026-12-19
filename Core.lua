@@ -1829,7 +1829,6 @@ function ns.Set(key, value)
   if key == "savedSpots" or key == "hidePicked" or key == "pickedMinutes" then
     ns.NotifySpotsChanged()
   else
-    if ns.OnSettingsChanged then ns.OnSettingsChanged() end
     if ns.RefreshPins then ns.RefreshPins() end
     if (key == "roundIcons" or key:find("^map") or key:find("^route") or key == "shortNames" or key == "hideAbove" or key == "hideGrey") and ns.RefreshMap then
       ns.RefreshMap()
@@ -1840,6 +1839,7 @@ function ns.Set(key, value)
     if (key == "autoShine" or key == "worldMark" or key == "shineRange" or key == "hideAbove" or key == "hideGrey") and ns.ShineChanged then
       ns.ShineChanged()
     end
+    if ns.OnSettingsChanged then ns.OnSettingsChanged() end
   end
   if (key == "tracker" or key == "trackerCompact" or key == "trackerAutoPause") and ns.TrackerSettingsChanged then ns.TrackerSettingsChanged() end
   if (key == "worldMark" or key == "routeMapPin") and ns.WorldMarkChanged then ns.WorldMarkChanged() end
@@ -1926,6 +1926,8 @@ SlashCmdList.GATHERLABELS = function(msg)
     if ns.ShowZoneTab then ns.ShowZoneTab() end
   elseif msg == "map" then
     if ns.ShowMapTab then ns.ShowMapTab() end
+  elseif msg == "hud debug" or msg == "huddebug" then
+    if ns.HudDebug then ns.HudDebug() end
   elseif msg == "hud" then
     if ns.ToggleHud then ns.ToggleHud() end
   elseif msg == "shine" then
@@ -1974,7 +1976,7 @@ SlashCmdList.GATHERLABELS = function(msg)
       .. "/glabels minimap shows or hides the minimap button. "
       .. "/glabels zone shows herbs, ore and fish in this zone. "
       .. "/glabels route starts a farming route in this zone, /glabels stop ends it, /glabels skip or reverse adjusts it, /glabels lock locks the arrow. "
-      .. "/glabels hud toggles the transparent center-screen Farm HUD. "
+      .. "/glabels hud toggles the transparent center-screen Farm HUD (/glabels hud debug shows status). "
       .. "/glabels session shows or hides the session tracker, /glabels reset starts a new session. "
       .. "/glabels export or /glabels import opens spot backup and sharing. "
       .. "/glabels picked turns hiding picked nodes on or off, /glabels picked 15 sets how many minutes they hide. "

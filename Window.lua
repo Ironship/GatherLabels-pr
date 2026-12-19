@@ -1401,17 +1401,34 @@ local function RefreshHudPage(db, h)
     if not hudOn then
       h.hudStatus:SetText("Status: |cffaaaaaaOff|r")
     else
-      local shown, hiddenNear = 0, 0
-      if ns.HudStats then shown, hiddenNear = ns.HudStats() end
-      if shown > 0 then
-        h.hudStatus:SetText(string.format("Visible on HUD: |cff40e040%d node%s in range|r.", shown, shown == 1 and "" or "s"))
+      local shown, hiddenNear, reason = 0, 0, "off"
+      if ns.HudStats then shown, hiddenNear, reason = ns.HudStats() end
+      if reason == "combat" then
+        h.hudStatus:SetText("|cffffb020Hidden in combat (Hide HUD in combat is on).|r")
+      elseif reason == "no_pos" then
+        h.hudStatus:SetText("|cffffb020Hidden here: game hides world position in dungeons/instances.|r")
+      elseif shown > 0 then
+        if reason == "no_facing" then
+          h.hudStatus:SetText(string.format("Visible (North-up, client hides facing): |cff40e040%d node%s in range|r.",
+            shown, shown == 1 and "" or "s"))
+        else
+          h.hudStatus:SetText(string.format("Visible on HUD: |cff40e040%d node%s in range|r.",
+            shown, shown == 1 and "" or "s"))
+        end
       elseif hiddenNear > 0 then
-        h.hudStatus:SetText(string.format("|cffffb020Showing 0 nodes: %d saved spot%s in range %s unticked in Herbs & Ore / Fish & Chests.|r",
-          hiddenNear, hiddenNear == 1 and "" or "s", hiddenNear == 1 and "is" or "are"))
+        if seamless then
+          h.hudStatus:SetText(string.format("|cffffb020HUD is blank: Seamless mode hides rings/compass, and %d spot%s in range %s unticked in Herbs & Ore / Fish & Chests.|r",
+            hiddenNear, hiddenNear == 1 and "" or "s", hiddenNear == 1 and "is" or "are"))
+        else
+          h.hudStatus:SetText(string.format("|cffffb020Rings shown, 0 nodes: %d spot%s in range %s unticked in Herbs & Ore / Fish & Chests.|r",
+            hiddenNear, hiddenNear == 1 and "" or "s", hiddenNear == 1 and "is" or "are"))
+        end
       elseif seamless then
-        h.hudStatus:SetText("|cffffb020Showing 0 nodes in range (Seamless mode hides rings & compass, so the HUD stays invisible until a ticked node is nearby).|r")
+        h.hudStatus:SetText("|cffffb020HUD is blank: Seamless mode hides rings/compass and 0 spots are in range.|r")
+      elseif reason == "no_facing" then
+        h.hudStatus:SetText("Rings & compass shown (North-up: client hides facing); 0 ticked spots in range.")
       else
-        h.hudStatus:SetText("No ticked spots in range yet (rings & compass are shown).")
+        h.hudStatus:SetText("Rings & compass shown; 0 ticked spots in range.")
       end
     end
   end

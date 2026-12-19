@@ -29,15 +29,17 @@ local wait = 0
 local lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange
 local lastCompassShown, lastCompassFacing, lastCompassDiameter, lastHudAlpha
 local lastShownPins, lastHiddenInRange = 0, 0
+local lastHudReason = "off"
 local ColorName = ns.ColorName
 local ProjectDeltaCS = ns.ProjectWorldDeltaCS
 
 function ns.HudStats()
-  return lastShownPins, lastHiddenInRange
+  return lastShownPins, lastHiddenInRange, lastHudReason, (hud and hud:IsShown()) and true or false
 end
 
-local function HideHud()
-  lastShownPins = 0
+local function HideHud(reason)
+  lastShownPins, lastHiddenInRange = 0, 0
+  lastHudReason = reason or "off"
   if hud and hud:IsShown() then hud:Hide() end
 end
 
@@ -500,21 +502,38 @@ end
 
 local driver = CreateFrame("Frame")
 
-local function OnUpdate(_, elapsed)
-  wait = wait - elapsed
-  if wait > 0 then return end
-  wait = 0.05
+local function ReadSafeFacing()
+  local okFacing, rawFacing = false, nil
+  if GetPlayerFacing then
+    okFacing, rawFacing = pcall(GetPlayerFacing)
+  end
+  if okFacing and type(rawFacing) == "number" and not (ns.IsSecret and ns.IsSecret(rawFacing)) then
+    return rawFacing, true, rawFacing
+  end
+  return 0, false, (okFacing and (ns.IsSecret and ns.IsSecret(rawFacing)) and "secret") or (not okFacing and "error") or "nil"
+end
+
+local function UpdateNow()
   local db = ns.db
-  if not db or not db.hudEnabled or (db.hudCombat and inCombat) then
-    HideHud()
+  if not db or not db.hudEnabled then
+    HideHud("off")
+    return
+  end
+  if db.hudCombat and inCombat then
+    HideHud("combat")
+    return
+  end
+  if not ns.PlayerWorldPos then
+    HideHud("no_pos")
     return
   end
   local continent, px, py = ns.PlayerWorldPos()
-  local facing = GetPlayerFacing and GetPlayerFacing()
-  if not continent or not facing or (ns.IsSecret and ns.IsSecret(facing)) then
-    HideHud()
+  if not continent then
+    HideHud("no_pos")
     return
   end
+  local facing, hasFacing = ReadSafeFacing()
+  lastHudReason = hasFacing and "ok" or "no_facing"
   EnsureHud()
   if not hud:IsShown() then hud:Show(); dirty = true end
   local activeRoute = ns.CurrentRoute and ns.CurrentRoute()
@@ -529,6 +548,13 @@ local function OnUpdate(_, elapsed)
   dirty = false
   lastContinent, lastX, lastY, lastFacing, lastRouteIdx, lastLiveScans, lastRange = continent, px, py, facing, rIdx, scans, curRange
   DrawHud(continent, px, py, facing)
+end
+
+local function OnUpdate(_, elapsed)
+  wait = wait - elapsed
+  if wait > 0 then return end
+  wait = 0.05
+  UpdateNow()
 end
 
 local function SyncDriver()
@@ -547,7 +573,7 @@ local function SyncDriver()
       driverRunning = false
       driver:SetScript("OnUpdate", nil)
     end
-    HideHud()
+    HideHud((db and db.hudEnabled and db.hudCombat and inCombat) and "combat" or "off")
   end
 end
 
@@ -555,6 +581,37 @@ function ns.RefreshHud()
   dirty = true
   wait = 0
   SyncDriver()
+  local db = ns.db
+  if db and db.hudEnabled and not (db.hudCombat and inCombat) then
+    wait = 0.05
+    UpdateNow()
+  end
+end
+
+function ns.HudDebug()
+  local db = ns.db
+  if not db then
+    ns.Print("Farm HUD debug: database not loaded.")
+    return
+  end
+  ns.Print(string.format(
+    "HUD cfg: enabled=%s seamless=%s compass=%s size=%s range=%s alpha=%s hideCombat=%s inCombat=%s",
+    tostring(db.hudEnabled), tostring(db.hudSeamless), tostring(db.hudCompass),
+    tostring(db.hudSize), tostring(db.hudRange), tostring(db.hudAlpha),
+    tostring(db.hudCombat), tostring(inCombat)))
+  local cont, px, py
+  if ns.PlayerWorldPos then cont, px, py = ns.PlayerWorldPos() end
+  local posStr = cont and string.format("c=%d %.1f,%.1f", cont, px or 0, py or 0) or "nil"
+  local _, hasFacing, rawFacing = ReadSafeFacing()
+  local facingStr = hasFacing and string.format("%.2f", rawFacing) or tostring(rawFacing)
+  local shown = (hud and hud:IsShown()) and true or false
+  local alphaStr = hud and string.format("%.2f", hud:GetAlpha() or 0) or "nil"
+  local ringShown = (ringOuter and ringOuter:IsShown()) and true or false
+  local arrowShown = (playerArrow and playerArrow:IsShown()) and true or false
+  ns.Print(string.format(
+    "HUD state: shown=%s alpha=%s reason=%s pos=(%s) facing=%s pins=%d hidden=%d ring=%s arrow=%s",
+    tostring(shown), alphaStr, tostring(lastHudReason), posStr, facingStr,
+    lastShownPins, lastHiddenInRange, tostring(ringShown), tostring(arrowShown)))
 end
 
 function ns.ToggleHud()
