@@ -385,6 +385,7 @@ local function Update(continent, px, py, facing, radius)
           end
         end
         ns.SetRound(pin, db.roundIcons)
+        ns.SetSharedDot(pin, c.spot and c.spot.sh)
         local isCave = (not useRing) and c.spot and c.spot.cave and true or false
         if pin._cave ~= isCave then
           pin._cave = isCave

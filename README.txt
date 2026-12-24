@@ -264,8 +264,12 @@ SHARING AND BACKUP
 Settings, "Import / Export" (or /glabels export, /glabels import) gives you
 a text code of your saved spots for this zone or all of them. Copy it to
 back up your spots or give them to a friend, and paste one to add theirs.
-"Share new spots with guild & party" (off by default) quietly swaps newly
-found spots with guild and group members who also use Gather Labels.
+"Share spots with group and guild" (off by default) quietly swaps newly found
+spots with group members and guildmates who also use Gather Labels. Only
+messages from your group and guild right now are read. Shared spots have a
+small blue dot and "Shared by <name>" when you hover them, never change your
+own spots, and become yours once you see or gather the node yourself.
+"Remove shared spots" forgets the rest of them.
 
 
 GAME VERSIONS

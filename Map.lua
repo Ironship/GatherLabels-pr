@@ -299,7 +299,7 @@ local function ResolveRouteStops(mapID, continent, spots)
   end
 
   -- 2. Optional preview route for any viewed zone even when stopped.
-  if not db.mapRouteAlways or #spots < 2 or not ns.OrderStops then
+  if not db.mapRouteAlways or #spots < 2 or not ns.OrderStopsSoon then
     return nil, false, nil
   end
   if previewCache.mapID == mapID and previewCache.version == cacheVersion then
@@ -322,15 +322,22 @@ local function ResolveRouteStops(mapID, continent, spots)
     end
   end
   local start = source[1]
-  local pc, px, py = ns.PlayerWorldPos and ns.PlayerWorldPos()
+  local pc, px, py
+  if ns.PlayerWorldPos then pc, px, py = ns.PlayerWorldPos() end
   if pc and pc == continent and px and py then
     start = { x = px, y = py }
   end
-  local ordered = ns.OrderStops(source, start)
+  -- A big route is worked out over a few frames and drawn when it's ready.
+  local version = cacheVersion
   previewCache.mapID = mapID
-  previewCache.version = cacheVersion
-  previewCache.stops = ordered
-  return ordered, false, nil
+  previewCache.version = version
+  previewCache.stops = nil
+  ns.OrderStopsSoon("preview", source, start, function(ordered)
+    if previewCache.mapID ~= mapID or previewCache.version ~= version then return end
+    previewCache.stops = ordered
+    dirty = true
+  end)
+  return previewCache.stops, false, nil
 end
 
 local function Redraw()
@@ -400,6 +407,8 @@ local function Redraw()
         pin.icon:SetTexture(ns.Icon(s.name))
         pin.icon:Show()
       end
+
+      ns.SetSharedDot(pin, s.spot and s.spot.sh)
 
       if showLabels then
         local lbl = ColorName(s.name)

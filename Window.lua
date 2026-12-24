@@ -213,7 +213,7 @@ local function BuildSettingsPage(page)
     page.shineKinds[i] = check
   end
 
-  S.Divider(page, W + 18, 0, 490)
+  S.Divider(page, W + 18, 0, 542)
 
   -- Right column: look, saved spots.
   local x, RW = W + 36, 250
@@ -259,12 +259,16 @@ local function BuildSettingsPage(page)
   syncBtn:SetScript("OnClick", function()
     if ns.ShowSyncDialog then ns.ShowSyncDialog("export") end
   end)
-  page.shareCheck = S.Check(page, "Share new spots with guild & party", nil,
+  page.shareCheck = S.Check(page, "Share spots with group and guild", "Only from your group and guild now.",
     function(on) ns.Set("shareSpots", on) end,
-    "Quietly exchanges newly discovered spot locations with guildmates and party members who also use Gather Labels. Off by default.")
+    "Quietly exchanges newly discovered spot locations with guildmates and group members who also use Gather Labels. Their spots get a small blue dot and never change yours. Off by default.")
   page.shareCheck:SetPoint("TOPLEFT", x, -346)
+  local unshare = S.Button(page, "Remove shared spots", 150, "Remove shared spots",
+    "Forgets the spots other players shared with you (the ones with a blue dot). Your own spots stay.")
+  unshare:SetPoint("TOPLEFT", x + 26, -386)
+  unshare:SetScript("OnClick", function() ns.RemoveSharedSpots() end)
 
-  S.Header(page, "Session tracker", x, -376, RW)
+  S.Header(page, "Session tracker", x, -418, RW)
   page.compactCheck = S.Check(page, "Compact 1-line bar", nil,
     function(on) ns.Set("trackerCompact", on) end,
     "Shrinks the session tracker to a single line showing hourly rate and gold/h. Hover for per-zone stats.")
@@ -277,7 +281,7 @@ local function BuildSettingsPage(page)
   page.chatLootCheck = S.Check(page, "Print loot value in chat", nil,
     function(on) ns.Set("chatLootValue", on) end,
     "Prints the total Auction House / vendor value of gathered loot and your running session total in chat after each node.")
-  S.Stack({ page.compactCheck, page.autoPauseCheck, page.resetLogoutCheck, page.chatLootCheck }, x, -396)
+  S.Stack({ page.compactCheck, page.autoPauseCheck, page.resetLogoutCheck, page.chatLootCheck }, x, -438)
 end
 
 -- 1.9.0: the close-up glow (Glow.lua).
@@ -552,20 +556,9 @@ local function BuildMapPage(page)
   S.Tip(page.routeArriveSlider, "Stop arrival radius",
     "How close you need to get to a farming route stop before it automatically advances to the next stop.")
 
-  local openMap = S.Button(page, "Open World Map", 140, "World Map",
-    "Opens or closes the World Map so you can check how your pins and route look. In Gamepad Mode, use your controller's Map button to avoid UI taint.")
-  openMap:SetPoint("TOPLEFT", x, -304)
-  openMap:SetScript("OnClick", function()
-    if InCombatLockdown and InCombatLockdown() then
-      ns.Print("Can't toggle the World Map from Settings during combat. Press your World Map keybind instead.")
-      return
-    end
-    if C_GamePad and C_GamePad.IsEnabled and C_GamePad.IsEnabled() then
-      ns.Print("In Gamepad Mode, open the World Map with your controller's Map button to avoid Blizzard UI taint.")
-      return
-    end
-    if ToggleWorldMap then ToggleWorldMap() end
-  end)
+  -- (a hint, not a button: opening the game's map from addon code can break it)
+  local openMap = S.Help(page, "Open your World Map (M) to see the route.", RW)
+  openMap:SetPoint("TOPLEFT", x, -306)
 
   local legend = S.Help(page,
     "Gold path: active farming route (brightest leg is next). Cyan path: route preview when no route is running.", RW)
@@ -922,7 +915,7 @@ local function Build()
     "A loop through the saved spots in this zone, drawn on the minimap. The arrow leads you round it.")
   frame.routeButton:SetPoint("BOTTOMRIGHT", -8, 4)
   frame.routeButton:SetScript("OnClick", function()
-    if ns.RouteActive() then ns.StopRoute() else ns.StartRoute() end
+    ns.ToggleRoute()
   end)
 
   local labels = {}

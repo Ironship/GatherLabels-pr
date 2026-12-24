@@ -138,7 +138,8 @@ end
 
 local function ColorLabel(name, cave, extraName, extraCount)
   local function fmt(n)
-    local _, have, color = ns.SkillInfo and ns.SkillInfo(n)
+    local _, have, color
+    if ns.SkillInfo then _, have, color = ns.SkillInfo(n) end
     local shown = ns.LabelName and ns.LabelName(n) or n
     return have and ("|cff" .. color .. shown .. "|r") or shown
   end
@@ -228,6 +229,7 @@ local function PlacePin(sx, sy, name, spot, alpha, isLive, db)
   pin.liveGlow:SetShown(isLive and true or false)
   pin.liveDot:SetShown(isLive and true or false)
   ns.SetRound(pin, db.roundIcons, 0.9)
+  ns.SetSharedDot(pin, spot and spot.sh and not isLive)
   pin.caveBorder:SetShown((not showRing) and pin._isCave)
   pin.label:SetShown(db.hudLabels and true or false)
   pin:Show()

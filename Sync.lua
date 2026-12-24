@@ -101,9 +101,42 @@ function ns.OnSyncNewSpot(continent, x, y, name, category, cave)
   end
 end
 
-local function HandleIncoming(msg, sender)
+-- Only from people you're with right now. The game itself vouches for the
+-- channel: party, raid and guild messages can't come from anyone else. A
+-- whisper, a custom channel or say can come from any stranger, so those are
+-- never read.
+local GROUP = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
+
+local function Short(name)
+  return (name:match("^([^%-]+)") or name):lower()
+end
+
+local function InMyGroup(sender)
+  if not IsInGroup then return false end
+  if not (IsInGroup() or (LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE))) then return false end
+  local raid = IsInRaid and IsInRaid()
+  local want = Short(sender)
+  for i = 1, raid and 40 or 4 do
+    local unit = (raid and "raid" or "party") .. i
+    if UnitExists and UnitExists(unit) then
+      local name = UnitName(unit)
+      -- a name the game hides from addons: the channel is proof enough
+      if not ns.Readable(name) or Short(name) == want then return true end
+    end
+  end
+  return false
+end
+
+local function Trusted(channel, sender)
+  if not ns.Readable(channel) then return false end
+  if GROUP[channel] then return InMyGroup(sender) end
+  return channel == "GUILD" and IsInGuild ~= nil and IsInGuild() and true or false
+end
+
+local function HandleIncoming(msg, sender, channel)
   if not (ns.db and ns.db.shareSpots) then return end
-  if not (ns.Readable and ns.Readable(msg)) then return end
+  if not (ns.Readable and ns.Readable(msg) and ns.Readable(sender)) then return end
+  if not Trusted(channel, sender) then return end
   if IsOwnSender(sender) then return end
   if type(msg) ~= "string" or #msg > 255 then return end
   local now = GetTime and GetTime() or 0
@@ -128,7 +161,9 @@ local function HandleIncoming(msg, sender)
   if storedCount >= STORE_CAP then return end
   local cave = (caveStr == "1") and true or nil
   ns.bulkImport = true -- no redraw per spot (see RedrawSoon)
-  local ok, _, isNew = pcall(ns.AddSighting, continent, x, y, canon, category, false, cave, true)
+  local from = (sender:match("^([^%-]+)") or sender):gsub("[%c|]", ""):sub(1, 40)
+  if from == "" then from = "another player" end
+  local ok, _, isNew = pcall(ns.AddSighting, continent, x, y, canon, category, false, cave, true, from)
   ns.bulkImport = nil
   if ok and isNew then
     ns.syncReceived = ns.syncReceived + 1
@@ -140,7 +175,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("CHAT_MSG_ADDON")
-events:SetScript("OnEvent", function(_, event, arg1, arg2, _, arg4)
+events:SetScript("OnEvent", function(_, event, arg1, arg2, channel, arg4)
   if event == "PLAYER_LOGIN" then
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
       pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
@@ -148,7 +183,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, _, arg4)
       pcall(RegisterAddonMessagePrefix, PREFIX)
     end
   elseif event == "CHAT_MSG_ADDON" and arg1 == PREFIX then
-    pcall(HandleIncoming, arg2, arg4)
+    pcall(HandleIncoming, arg2, arg4, channel)
   end
 end)
 

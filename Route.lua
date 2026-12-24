@@ -12,6 +12,7 @@ local _, ns = ...
 local ARRIVE_SINGLE = 15 -- yards: close enough to clear a single clicked target
 local SKIP_SCANS = 2   -- Forever: scans in a row with no dot at a near stop before skipping it
 local TWO_OPT_PASSES = 20
+local MAX_CHECKS = 1500000 -- 2-opt stops here (a few seconds of small slices)
 local PASS_AWAY_DELTA = 8     -- yards farther from current stop past closest approach
 local PASS_NEXT_PROGRESS = 15 -- yards closer to the next stop required for pass-by
 
@@ -277,7 +278,9 @@ end
 
 -- Nearest stop next from where you stand (optionally weighted by AH value),
 -- then 2-opt: undo any two legs that cross, which shortens the loop.
-local function Order(stops, start)
+-- tick (optional) is called for every bit of work, so a big route can be
+-- worked out over several frames (see OrderSoon).
+local function Order(stops, start, tick)
   local db = ns.db
   local skipCaves = db and db.routeSkipCaves
   local byValue = db and db.routeByValue
@@ -319,6 +322,7 @@ local function Order(stops, start)
   local ordered, here = {}, start
   while #left > 0 do
     local best, bestScore = 1, math.huge
+    if tick then tick(#left) end
     for i, s in ipairs(left) do
       local d = Dist(here, s)
       local score = weights and (d / (weights[s] or 1)) or d
@@ -330,9 +334,15 @@ local function Order(stops, start)
   local n = #ordered
   if n < 4 then return ordered end
   local firstIdx = weights and 2 or 1
+  local spent = 0
   for _ = 1, TWO_OPT_PASSES do
     local improved = false
     for i = firstIdx, n - 2 do
+      if tick then
+        tick(n - i)
+        spent = spent + n - i
+        if spent > MAX_CHECKS then return ordered end -- (a huge route: good enough)
+      end
       for j = i + 2, n do
         local a, b = ordered[i], ordered[i + 1]
         local c, d = ordered[j], ordered[j % n + 1]
@@ -355,6 +365,44 @@ local function RouteLength(stops)
   local total = 0
   for i = 1, #stops do total = total + Dist(stops[i], stops[i % #stops + 1]) end
   return total
+end
+
+-- Work that would freeze the game on a big route, a few milliseconds per
+-- frame. One job per key: a newer one replaces it. work(tick) returns the
+-- answer, done(answer) gets it (right away when the route is small).
+local jobs = {}
+local TICKS = 4000 -- distance checks per slice
+local BUDGET = 4   -- milliseconds per frame
+local function Soon(key, work, done)
+  local job = {}
+  jobs[key] = job
+  local count = 0
+  local function Tick(n)
+    count = count + (n or 1)
+    if count >= TICKS then count = 0 coroutine.yield() end
+  end
+  local co = coroutine.create(function() return work(Tick) end)
+  local clock = debugprofilestop
+  local function Step()
+    if jobs[key] ~= job then return end
+    local t0 = clock and clock()
+    repeat
+      local ok, answer = coroutine.resume(co)
+      if not ok then jobs[key] = nil error(answer, 0) end
+      if coroutine.status(co) == "dead" then
+        jobs[key] = nil
+        done(answer)
+        return
+      end
+    until not t0 or clock() - t0 >= BUDGET
+    C_Timer.After(0, Step)
+  end
+  Step()
+end
+local function CancelSoon(key) jobs[key] = nil end
+
+function ns.OrderStopsSoon(key, stops, start, done)
+  Soon(key, function(tick) return Order(stops, start, tick) end, done)
 end
 
 ns.OrderStops = Order
@@ -386,6 +434,19 @@ function ns.CurrentRoute()
   return route
 end
 
+-- The button and the key: start, stop, or give up on one being worked out.
+function ns.ToggleRoute()
+  if route then
+    ns.StopRoute()
+  elseif jobs.route then
+    CancelSoon("route")
+    ns.Print("Stopped working out the route.")
+  else
+    ns.StartRoute()
+  end
+end
+
+local RouteReady -- set below
 function ns.StartRoute(recalcCount)
   if ns.db and ns.db.routeEnabled == false then
     if not recalcCount then
@@ -404,22 +465,34 @@ function ns.StartRoute(recalcCount)
   local stops = {}
   local skipCaves = ns.db and ns.db.routeSkipCaves
   local perZone = not ns.db or ns.db.routePerZone ~= false
+  -- (a plain list first: spots may be saved while the route is worked out)
+  local all = {}
   for _, list in pairs(ns.db.spots[continent] or {}) do
-    for _, spot in ipairs(list) do
+    for _, spot in ipairs(list) do all[#all + 1] = spot end
+  end
+  Soon("route", function(tick)
+    for _, spot in ipairs(all) do
+      tick(20) -- (finding a spot's zone costs far more than a distance)
       local name = ns.ShownName(spot)
       if name and not (skipCaves and spot.cave) and InZone(continent, mapID, spot.x, spot.y, spot, perZone) then
         stops[#stops + 1] = { x = spot.x, y = spot.y, name = name, cave = spot.cave, spot = spot }
       end
     end
-  end
-  if #stops < 2 then
+    if #stops < 2 then return nil end
+    return Order(stops, { x = px, y = py }, tick)
+  end, function(ordered) RouteReady(ordered, #stops, continent, mapID, recalcCount) end)
+  if jobs.route and not recalcCount then ns.Print("Working out the route...") end
+end
+
+RouteReady = function(stops, found, continent, mapID, recalcCount)
+  if ns.db and ns.db.routeEnabled == false then return end
+  if not stops then
     if not recalcCount then
-      ns.Print("Not enough saved spots in this zone for a route yet (found " .. #stops
+      ns.Print("Not enough saved spots in this zone for a route yet (found " .. found
         .. "). Gather around for a while, then try again.")
     end
     return
   end
-  stops = Order(stops, { x = px, y = py })
   route = {
     continent = continent,
     mapID = mapID,
@@ -443,6 +516,7 @@ function ns.StartRoute(recalcCount)
 end
 
 function ns.StopRoute()
+  CancelSoon("route")
   route = nil
   ns.ClearTarget()
   NotifyRouteChanged()
@@ -495,20 +569,24 @@ function ns.OnRouteGathered(continent, x, y)
     if ns.db and ns.db.routeAutoAdvance == false then return end
     local n = #route.stops
     if n < 2 then return end
-    local cur = route.stops[route.index]
-    if (cur.x - x) ^ 2 + (cur.y - y) ^ 2 <= gatherSq then
-      NextStop()
-      return
-    end
+    -- Which stop was it? The nearest one. Riding up to a stop already moves
+    -- the route on, so the stop before the current one counts too: gathering
+    -- there means nothing more to do, not that the next stop is done.
+    local best, bestSq
     local lookahead = math.min(10, math.floor((n - 1) / 2))
-    for k = 1, lookahead do
+    for k = -1, lookahead do
       local idx = ((route.index + k - 1) % n) + 1
       local s = route.stops[idx]
-      if (s.x - x) ^ 2 + (s.y - y) ^ 2 <= gatherSq then
-        SetRouteIndex(idx + 1)
-        return
-      end
+      local d = (s.x - x) ^ 2 + (s.y - y) ^ 2
+      if d <= gatherSq and (not bestSq or d < bestSq) then best, bestSq = k, d end
     end
+    -- A stop you just rode past is not the next one, also on a short loop
+    -- where it is both behind you and coming up.
+    if best and best > 0 then
+      local passed = route.stops[((route.index + best - 1) % n) + 1].passed
+      if passed and GetTime() - passed < 90 then return end
+    end
+    if best and best >= 0 then SetRouteIndex(route.index + best + 1) end
     return
   end
   if target and target.continent == continent and (target.x - x) ^ 2 + (target.y - y) ^ 2 <= gatherSq then
@@ -562,6 +640,7 @@ local function CheckAutoAdvance(px, py, dist)
   elseif route.closestDist <= passRadius
       and dist >= route.closestDist + PASS_AWAY_DELTA
       and distNext <= (route.closestNextDist or math.huge) - PASS_NEXT_PROGRESS then
+    route.stops[route.index].passed = GetTime()
     NextStop()
     return true
   end
@@ -575,6 +654,7 @@ local function CheckAutoAdvance(px, py, dist)
     local s = route.stops[idx]
     local d = math.sqrt((s.x - px) ^ 2 + (s.y - py) ^ 2)
     if d <= arrive and d < dist then
+      s.passed = GetTime()
       SetRouteIndex(idx + 1)
       return true
     end
@@ -725,6 +805,7 @@ driver:SetScript("OnUpdate", function(_, elapsed)
   local arriveDist = route and ArriveRadius() or ARRIVE_SINGLE
   if dist <= arriveDist then
     if route then
+      route.stops[route.index].passed = GetTime()
       NextStop()
     else
       ns.ClearTarget()
@@ -762,7 +843,7 @@ driver:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 function GatherLabels_ToggleRoute()
-  if ns.RouteActive() then ns.StopRoute() else ns.StartRoute() end
+  ns.ToggleRoute()
 end
 
 function GatherLabels_SkipStop()

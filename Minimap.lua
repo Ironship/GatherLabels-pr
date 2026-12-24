@@ -32,7 +32,8 @@ local function AppendResourceList(prefix, names)
   local parts = {}
   for i = 1, #names do
     local n = names[i]
-    local need, have, color = ns.SkillInfo and ns.SkillInfo(n)
+    local need, have, color
+    if ns.SkillInfo then need, have, color = ns.SkillInfo(n) end
     if need then
       local colored = have and ("|cff" .. color .. n .. "|r") or n
       parts[i] = colored .. " |cffaaaaaa(" .. need .. ")|r"

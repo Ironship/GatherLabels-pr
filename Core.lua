@@ -791,7 +791,9 @@ end
 
 -- Record that node `name` was seen at x, y. exact = gathered there.
 -- cave: true/false when known (indoors: a cave or building), nil if not.
-local function AddSighting(continent, x, y, name, category, exact, cave, fromSync)
+-- sharedBy: another player's name when the spot came from them. Theirs are
+-- only ever added: a spot of yours keeps its name and place.
+local function AddSighting(continent, x, y, name, category, exact, cave, fromSync, sharedBy)
   local db = ns.db
   -- 1.15.0: saved spots switched off: learn nothing new.
   if db.savedSpots == false then return nil, false end
@@ -801,6 +803,11 @@ local function AddSighting(continent, x, y, name, category, exact, cave, fromSyn
   local spot, key, index = FindSpot(cells, x, y, category)
   local now = time()
   if spot then
+    if sharedBy then
+      if spot.sh then spot.n[name] = now end
+      return spot, false
+    end
+    if not fromSync then spot.sh = nil end -- you've seen it yourself now
     local isNew = not spot.n[name]
     -- 1.13.0: the minimap shows a node here again, so it is back (or still
     -- has ore left): stop hiding it. Not in the first minute after the pick,
@@ -826,7 +833,7 @@ local function AddSighting(continent, x, y, name, category, exact, cave, fromSyn
     return spot, false
   end
   local spotMap = exact and ns.ZoneMap and ns.ZoneMap() or nil
-  local created = { x = x, y = y, c = category, n = { [name] = now }, last = name, e = exact or nil, cave = cave or nil, m = spotMap }
+  local created = { x = x, y = y, c = category, n = { [name] = now }, last = name, e = exact or nil, cave = cave or nil, m = spotMap, sh = sharedBy }
   Insert(cells, created)
   -- Imports and shared spots don't rebuild the route or redraw per spot.
   if ns.bulkImport then return created, true end
@@ -908,6 +915,7 @@ ns.QUALITY_HEX = QUALITY_HEX
 local dropScratch = {}
 function ns.AppendSpotHistory(tooltip, spot)
   if not spot then return end
+  if spot.sh then tooltip:AddLine("Shared by " .. tostring(spot.sh), 0.3, 0.72, 1) end
   if spot.g and spot.g > 0 then
     local line = string.format("Gathered %dx", spot.g)
     if spot.lt then
@@ -958,6 +966,46 @@ function ns.CountSpots()
     end
   end
   return perName, total, here
+end
+
+-- Every spot another player shared that you haven't seen yourself.
+function ns.RemoveSharedSpots()
+  local removed = 0
+  for _, cells in pairs(ns.db.spots) do
+    for key, list in pairs(cells) do
+      for i = #list, 1, -1 do
+        if list[i].sh then table.remove(list, i) removed = removed + 1 end
+      end
+      if #list == 0 then cells[key] = nil end
+    end
+  end
+  if removed > 0 and ns.OnSpotsChanged then ns.OnSpotsChanged() end
+  ns.Print(removed == 0 and "No shared spots to remove."
+    or string.format("Removed %d shared spot%s. Your own spots stay.", removed, removed == 1 and "" or "s"))
+  return removed
+end
+
+-- The small blue dot on a spot another player shared (minimap, map, HUD).
+function ns.SetSharedDot(pin, shared)
+  shared = shared and true or false
+  if not shared and not pin.sharedDot then return end
+  if not pin.sharedDot then
+    local edge = pin:CreateTexture(nil, "OVERLAY", nil, 6)
+    edge:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    edge:SetVertexColor(0.03, 0.09, 0.16)
+    edge:SetSize(8, 8)
+    edge:SetPoint("CENTER", pin, "TOPRIGHT", 0, 0)
+    local dot = pin:CreateTexture(nil, "OVERLAY", nil, 7)
+    dot:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    dot:SetVertexColor(0.3, 0.72, 1)
+    dot:SetSize(6, 6)
+    dot:SetPoint("CENTER", edge)
+    pin.sharedEdge, pin.sharedDot = edge, dot
+  end
+  if pin._shared == shared then return end
+  pin._shared = shared
+  pin.sharedEdge:SetShown(shared)
+  pin.sharedDot:SetShown(shared)
 end
 
 function ns.ForgetAll()
@@ -1456,7 +1504,8 @@ function ns.ApplyPreset(categories, mode)
   elseif mode == "skillups" then
     for _, cat in ipairs(categories) do
       for _, name in ipairs(ns.NamesFor(cat)) do
-        local _, have, color = ns.SkillInfo and ns.SkillInfo(name)
+        local _, have, color
+        if ns.SkillInfo then _, have, color = ns.SkillInfo(name) end
         local keep = true
         if have ~= nil then
           keep = (color == "ff8040" or color == "ffff00" or color == "40c040")

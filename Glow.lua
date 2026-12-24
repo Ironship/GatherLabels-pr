@@ -118,6 +118,10 @@ local function GetCV(name)
   return nil
 end
 
+local function SameCV(a, b)
+  return a == b or (tonumber(a) ~= nil and tonumber(a) == tonumber(b))
+end
+
 local function SetCV(name, value)
   local set = (C_CVar and C_CVar.SetCVar) or SetCVar
   if set then pcall(set, name, value) end
@@ -159,15 +163,49 @@ end
 
 local waitingForCombat = false
 
+-- db.glowCVars = your own values, db.glowCVarsSet = what the glow put there.
+-- Your values are only forgotten once the game is seen to have them back, so
+-- a logout or crash in the middle of a fight can't lose them.
+local checked, waitingForCVars = false, false
+local function CVarsLoaded()
+  local f = C_CVar and C_CVar.AreCVarsLoaded
+  if not f then return true end
+  local ok, loaded = pcall(f)
+  return not ok or loaded ~= false
+end
+local function CheckBackup(db)
+  checked = true
+  local saved, ours = db.glowCVars, db.glowCVarsSet
+  for name, value in pairs(saved) do
+    local now = GetCV(name)
+    -- back to yours, or changed by you since (neither yours nor ours)
+    if now and (SameCV(now, value) or (ours[name] ~= nil and not SameCV(now, ours[name]))) then
+      saved[name] = nil
+      ours[name] = nil
+    end
+  end
+end
+
 local function ApplyCVars()
   local db = ns.db
   if not db then return end
+  db.glowCVars = type(db.glowCVars) == "table" and db.glowCVars or {}
+  db.glowCVarsSet = type(db.glowCVarsSet) == "table" and db.glowCVarsSet or {}
+  if not checked then
+    if not CVarsLoaded() then
+      if not waitingForCVars then
+        waitingForCVars = true
+        C_Timer.After(1, function() waitingForCVars = false ns.GlowApplyCVars() end)
+      end
+      return
+    end
+    CheckBackup(db)
+  end
   if InCombatLockdown and InCombatLockdown() then
     waitingForCombat = true
     return
   end
-  db.glowCVars = type(db.glowCVars) == "table" and db.glowCVars or {}
-  local saved, want = db.glowCVars, Wanted()
+  local saved, ours, want = db.glowCVars, db.glowCVarsSet, Wanted()
   for _, name in ipairs(NAMES) do
     local now = GetCV(name)
     if now then -- this game has the setting
@@ -176,9 +214,10 @@ local function ApplyCVars()
           if saved[name] == nil then saved[name] = now end
           SetCV(name, want[name])
         end
+        if saved[name] ~= nil then ours[name] = want[name] end
       elseif saved[name] ~= nil then
         SetCV(name, saved[name])
-        saved[name] = nil
+        if SameCV(GetCV(name), saved[name]) then saved[name], ours[name] = nil, nil end
       end
     end
   end
@@ -187,17 +226,22 @@ ns.GlowApplyCVars = ApplyCVars
 
 -- Logging out (or /reload): hand every setting back, so the game is left
 -- exactly as you had it even if Gather Labels is removed. Taken again at
--- the next login.
+-- the next login, which also checks that they really went back (CheckBackup).
+-- In a fight the game refuses, so the next login does it.
 local function ReturnCVars()
   local saved = ns.db and ns.db.glowCVars
   if type(saved) ~= "table" then return end
+  if InCombatLockdown and InCombatLockdown() then return end
   for name, value in pairs(saved) do SetCV(name, value) end
-  wipe(saved)
 end
 
 ------------------------------------------------------------------------
 -- The light
 ------------------------------------------------------------------------
+
+-- What the light is on right now (filled in by NewTarget). Declared up here
+-- so everything below looks at the same one.
+local target = { kind = nil, name = nil, guid = nil, unit = nil, isCreature = false, level = nil, low = false, state = nil, plate = nil }
 
 -- The light lives on a holder on WorldFrame, scaled to match UIParent (the
 -- same trick Fishing Companion uses for its own HUD parts), instead of being
@@ -1083,7 +1127,6 @@ local function Trained(kind)
   return nil
 end
 
-local target = { kind = nil, name = nil, guid = nil, unit = nil, isCreature = false, level = nil, low = false, state = nil, plate = nil }
 local preview = false
 ns.glowWhy = "nothing in front of you"
 
